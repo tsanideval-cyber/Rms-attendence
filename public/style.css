@@ -1,25 +1,66 @@
-* { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-body { margin: 0; background: #f4f6f9; color: #111827; }
-.topbar { display: flex; justify-content: space-between; align-items: center; padding: 14px 16px; background: #ffffff; border-bottom: 1px solid #e5e7eb; position: sticky; top: 0; z-index: 10; }
-.brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 16px; }
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap');
+
+* {
+  box-sizing: border-box;
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+body {
+  margin: 0;
+  background: #f4f6f9;
+  color: #111827;
+}
+
+.topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 16px;
+  background: #ffffff;
+  border-bottom: 1px solid #e5e7eb;
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 800;
+  font-size: 17px;
+  letter-spacing: -0.3px;
+  color: #0f172a;
+}
+
+.brand-logo {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 2px solid #2563eb;
+  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.25);
+  flex-shrink: 0;
+}
+
 .container { max-width: 540px; margin: 16px auto; padding: 0 14px 40px; }
 .card { background: #ffffff; border: 1px solid #e5e7eb; border-radius: 14px; padding: 16px; margin-bottom: 14px; box-shadow: 0 1px 2px rgba(0,0,0,0.03); }
 .tabs { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; background: #f3f4f6; padding: 4px; border-radius: 10px; margin-bottom: 16px; }
-.tab-btn { border: none; background: transparent; padding: 9px 6px; border-radius: 8px; font-size: 12px; font-weight: 600; color: #4b5563; cursor: pointer; }
+.tab-btn { border: none; background: transparent; padding: 9px 6px; border-radius: 8px; font-size: 12px; font-weight: 700; color: #4b5563; cursor: pointer; }
 .tab-btn.active { background: #2563eb; color: #ffffff; }
 label { display: block; font-size: 12px; font-weight: 600; color: #374151; margin: 10px 0 5px; }
 input, select { width: 100%; padding: 10px 12px; border: 1px solid #d1d5db; border-radius: 9px; font-size: 14px; background: #f9fafb; }
 input[readonly] { background: #e5e7eb; color: #374151; }
-.btn-primary { width: 100%; margin-top: 14px; padding: 11px; background: #2563eb; color: #ffffff; border: none; border-radius: 9px; font-size: 14px; font-weight: 600; cursor: pointer; }
-.btn-outline { background: #ffffff; border: 1px solid #d1d5db; padding: 6px 12px; border-radius: 8px; font-size: 12px; font-weight: 600; cursor: pointer; }
+.btn-primary { width: 100%; margin-top: 14px; padding: 11px; background: #2563eb; color: #ffffff; border: none; border-radius: 9px; font-size: 14px; font-weight: 700; cursor: pointer; }
+.btn-outline { background: #ffffff; border: 1px solid #d1d5db; padding: 6px 12px; border-radius: 8px; font-size: 12px; font-weight: 700; cursor: pointer; }
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
 .stat-card { margin-bottom: 0; padding: 14px; }
 .stat-label { font-size: 12px; color: #6b7280; margin-bottom: 6px; }
-.stat-val { font-size: 20px; font-weight: 700; color: #111827; }
-h3 { margin: 0 0 12px; font-size: 16px; }
+.stat-val { font-size: 20px; font-weight: 800; color: #111827; }
+h3 { margin: 0 0 12px; font-size: 16px; font-weight: 700; }
 .pill-row { display: flex; gap: 8px; margin-bottom: 12px; }
-.btn-pill-blue { background: #2563eb; color: #fff; border: none; padding: 7px 14px; border-radius: 999px; font-size: 12px; font-weight: 600; cursor: pointer; }
-.btn-pill-white { background: #fff; color: #111827; border: 1px solid #d1d5db; padding: 7px 14px; border-radius: 999px; font-size: 12px; font-weight: 600; cursor: pointer; }
+.btn-pill-blue { background: #2563eb; color: #fff; border: none; padding: 7px 14px; border-radius: 999px; font-size: 12px; font-weight: 700; cursor: pointer; }
+.btn-pill-white { background: #fff; color: #111827; border: 1px solid #d1d5db; padding: 7px 14px; border-radius: 999px; font-size: 12px; font-weight: 700; cursor: pointer; }
 .btn-sm { background: #f3f4f6; border: 1px solid #d1d5db; padding: 5px 10px; border-radius: 6px; font-size: 12px; font-weight: 600; cursor: pointer; }
 .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #111827; color: #fff; padding: 10px 18px; border-radius: 10px; font-size: 13px; opacity: 0; pointer-events: none; transition: opacity 0.2s; z-index: 99; }
 .toast.show { opacity: 1; }
