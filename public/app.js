@@ -1,9 +1,5 @@
-const API = '';
 let token = localStorage.getItem('rms_token') || '';
 let currentUser = null;
-let allEmployees = [];
-let allShifts = [];
-
 const $ = (id) => document.getElementById(id);
 
 function showToast(msg, isError = false) {
@@ -23,7 +19,7 @@ function showToast(msg, isError = false) {
 async function apiFetch(url, opts = {}) {
   const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
   if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch(API + url, { ...opts, headers });
+  const res = await fetch(url, { ...opts, headers });
   const text = await res.text();
   let data = {};
   try { data = JSON.parse(text); } catch { data = { error: text }; }
@@ -31,96 +27,17 @@ async function apiFetch(url, opts = {}) {
   return data;
 }
 
-// टैब स्विच करना (Employee Login / Employee Register / Admin Login)
 function initTabs() {
-  document.querySelectorAll('[data-tab]').forEach((btn) => {
+  document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const target = btn.getAttribute('data-tab');
-      document.querySelectorAll('[data-tab]').forEach((b) => b.classList.remove('active'));
+      document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
       btn.classList.add('active');
-      document.querySelectorAll('.tab-panel, .auth-panel, form[data-panel]').forEach((p) => {
-        const match = p.id === target || p.getAttribute('data-panel') === target;
-        p.style.display = match ? 'block' : 'none';
+      document.querySelectorAll('.tab-panel').forEach((p) => {
+        p.style.display = p.id === target ? 'block' : 'none';
       });
     });
   });
-}
-
-// सभी लॉगिन और रजिस्टर फ़ॉर्म को जोड़ना
-function bindAuthForms() {
-  document.querySelectorAll('form').forEach((form) => {
-    const id = (form.id || '').toLowerCase();
-    const panel = (form.getAttribute('data-panel') || '').toLowerCase();
-
-    // 1. Admin Login
-    if (id.includes('admin') || panel.includes('admin')) {
-      form.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const inputs = form.querySelectorAll('input');
-        const email = inputs[0]?.value.trim();
-        const pin = inputs[1]?.value.trim();
-        try {
-          const data = await apiFetch('/api/admin/login', {
-            method: 'POST',
-            body: JSON.stringify({ email, pin }),
-          });
-          token = data.token;
-          localStorage.setItem('rms_token', token);
-          await loadApp();
-        } catch (err) {
-          showToast(err.message, true);
-        }
-      });
-    }
-    // 2. Employee Register
-    else if (id.includes('reg') || panel.includes('reg')) {
-      form.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const inputs = form.querySelectorAll('input');
-        const emp_id = inputs[0]?.value.trim();
-        const name = inputs[1]?.value.trim();
-        const email = inputs[2]?.value.trim();
-        const password = inputs[3]?.value.trim();
-        try {
-          const data = await apiFetch('/api/register', {
-            method: 'POST',
-            body: JSON.stringify({ emp_id, name, email, password }),
-          });
-          showToast(data.message || 'Registered! Wait for Admin approval.');
-          form.reset();
-        } catch (err) {
-          showToast(err.message, true);
-        }
-      });
-    }
-    // 3. Employee Login
-    else if (id.includes('login') || id.includes('emp') || panel.includes('login')) {
-      form.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const inputs = form.querySelectorAll('input');
-        const identifier = inputs[0]?.value.trim();
-        const password = inputs[1]?.value.trim();
-        try {
-          const data = await apiFetch('/api/login', {
-            method: 'POST',
-            body: JSON.stringify({ identifier, password }),
-          });
-          token = data.token;
-          localStorage.setItem('rms_token', token);
-          await loadApp();
-        } catch (err) {
-          showToast(err.message, true);
-        }
-      });
-    }
-  });
-}
-
-function logout() {
-  token = '';
-  currentUser = null;
-  localStorage.removeItem('rms_token');
-  location.reload();
 }
 
 async function loadApp() {
@@ -128,25 +45,16 @@ async function loadApp() {
   try {
     const me = await apiFetch('/api/me');
     currentUser = me;
-    const authSec = $('auth-section') || $('authSection') || document.querySelector('.auth-card, .auth-container');
-    if (authSec) authSec.style.display = 'none';
-    const logoutBtn = $('logout-btn') || $('logoutBtn') || document.querySelector('.logout-btn');
-    if (logoutBtn) {
-      logoutBtn.style.display = 'inline-block';
-      logoutBtn.onclick = logout;
-    }
+    $('auth-section').style.display = 'none';
+    $('logout-btn').style.display = 'inline-block';
 
     if (me.role === 'admin') {
-      const empView = $('employee-dashboard') || $('employeeDashboard');
-      const admView = $('admin-dashboard') || $('adminDashboard');
-      if (empView) empView.style.display = 'none';
-      if (admView) admView.style.display = 'block';
+      $('employee-dashboard').style.display = 'none';
+      $('admin-dashboard').style.display = 'block';
       await renderAdmin();
     } else {
-      const admView = $('admin-dashboard') || $('adminDashboard');
-      const empView = $('employee-dashboard') || $('employeeDashboard');
-      if (admView) admView.style.display = 'none';
-      if (empView) empView.style.display = 'block';
+      $('admin-dashboard').style.display = 'none';
+      $('employee-dashboard').style.display = 'block';
       await renderEmployee(me.employee);
     }
   } catch {
@@ -162,27 +70,24 @@ async function renderEmployee(emp) {
   const hours = shifts.reduce((a, b) => a + Number(b.hours || 0), 0);
   const earnings = shifts.reduce((a, b) => a + Number(b.earnings || 0), 0);
 
-  if ($('emp-present')) $('emp-present').textContent = present;
-  if ($('emp-absent')) $('emp-absent').textContent = absent;
-  if ($('emp-hours')) $('emp-hours').textContent = hours.toFixed(2);
-  if ($('emp-earnings')) $('emp-earnings').textContent = `₹${earnings.toFixed(2)}`;
-  if ($('emp-rate')) $('emp-rate').value = Number(emp.hourly_rate || 0).toFixed(2);
+  $('emp-present').textContent = present;
+  $('emp-absent').textContent = absent;
+  $('emp-hours').textContent = hours.toFixed(2);
+  $('emp-earnings').textContent = `₹${earnings.toFixed(2)}`;
+  $('emp-rate').value = Number(emp.hourly_rate || 0).toFixed(2);
 
-  const list = $('shift-history') || $('shiftHistory');
-  if (list) {
-    list.innerHTML = shifts.length
-      ? shifts.map((s) => `
-        <div class="card shift-item" style="margin-bottom:10px;padding:12px;">
-          <div style="display:flex;justify-content:space-between;font-weight:600;">
-            <span>${s.status === 'Absent' ? 'Absent' : 'Present'}</span>
-            <span>₹${Number(s.earnings).toFixed(2)}</span>
-          </div>
-          <div style="font-size:13px;color:#4b5563;margin-top:4px;">
-            ${s.status === 'Absent' ? s.in_date : `In ${s.in_date} ${s.in_time} · Out ${s.out_date} ${s.out_time}<br>${Number(s.hours).toFixed(2)} h × ₹${Number(s.rate).toFixed(2)}`}
-          </div>
-        </div>`).join('')
-      : '<p style="color:#6b7280;font-size:14px;">No shifts yet.</p>';
-  }
+  $('shift-history').innerHTML = shifts.length
+    ? shifts.map((s) => `
+      <div style="border-bottom:1px solid #e5e7eb;padding:10px 0;">
+        <div style="display:flex;justify-content:space-between;font-weight:600;">
+          <span>${s.status}</span>
+          <span>₹${Number(s.earnings).toFixed(2)}</span>
+        </div>
+        <div style="font-size:12px;color:#4b5563;margin-top:4px;">
+          ${s.status === 'Absent' ? s.in_date : `In ${s.in_date} ${s.in_time} · Out ${s.out_date} ${s.out_time}<br>${Number(s.hours).toFixed(2)} h × ₹${Number(s.rate).toFixed(2)}`}
+        </div>
+      </div>`).join('')
+    : '<p style="color:#6b7280;font-size:13px;">No shifts yet.</p>';
 }
 
 async function renderAdmin() {
@@ -191,20 +96,17 @@ async function renderAdmin() {
     apiFetch('/api/admin/employees'),
     apiFetch('/api/admin/shifts'),
   ]);
-  allEmployees = employees;
-  allShifts = shifts;
 
-  if ($('adm-present')) $('adm-present').textContent = summary.present_days;
-  if ($('adm-absent')) $('adm-absent').textContent = summary.absent_days;
-  if ($('adm-hours')) $('adm-hours').textContent = Number(summary.total_hours).toFixed(2);
-  if ($('adm-earnings')) $('adm-earnings').textContent = `₹${Number(summary.total_earnings).toFixed(2)}`;
+  $('adm-present').textContent = summary.present_days;
+  $('adm-absent').textContent = summary.absent_days;
+  $('adm-hours').textContent = Number(summary.total_hours).toFixed(2);
+  $('adm-earnings').textContent = `₹${Number(summary.total_earnings).toFixed(2)}`;
 
-  const empList = $('admin-employees') || $('adminEmployees');
-  if (empList) {
-    empList.innerHTML = employees.map((e) => `
-      <div class="emp-item" style="border-bottom:1px solid #e5e7eb;padding:12px 0;">
+  $('admin-employees').innerHTML = employees.length
+    ? employees.map((e) => `
+      <div style="border-bottom:1px solid #e5e7eb;padding:12px 0;">
         <div style="display:flex;justify-content:space-between;align-items:center;">
-          <strong>${e.name} <span style="font-size:12px;background:#e5e7eb;padding:2px 6px;border-radius:4px;">${e.emp_id}</span></strong>
+          <strong>${e.name} <span style="font-size:11px;background:#e5e7eb;padding:2px 6px;border-radius:4px;">${e.emp_id}</span></strong>
           <span style="font-size:12px;color:#4b5563;">${e.status}</span>
         </div>
         <div style="font-size:12px;color:#6b7280;">${e.email}</div>
@@ -217,13 +119,12 @@ async function renderAdmin() {
           <button class="btn-sm" onclick="adminEmpAction(${e.id}, 'rate')">Set rate</button>
           <button class="btn-sm" onclick="adminEmpAction(${e.id}, 'reset')">Reset OTP</button>
         </div>
-      </div>`).join('');
-  }
+      </div>`).join('')
+    : '<p style="color:#6b7280;font-size:13px;">No employees registered yet.</p>';
 
-  const logList = $('admin-shifts') || $('adminShifts');
-  if (logList) {
-    logList.innerHTML = shifts.map((s) => `
-      <div class="log-item" style="border-bottom:1px solid #e5e7eb;padding:12px 0;">
+  $('admin-shifts').innerHTML = shifts.length
+    ? shifts.map((s) => `
+      <div style="border-bottom:1px solid #e5e7eb;padding:12px 0;">
         <div style="display:flex;justify-content:space-between;font-weight:600;">
           <span>${s.name} (${s.emp_id})</span>
           <span>${s.status === 'Absent' ? 'Absent' : '₹' + Number(s.earnings).toFixed(2)}</span>
@@ -235,8 +136,8 @@ async function renderAdmin() {
           ${s.status === 'Present' ? `<button class="btn-sm" onclick="editShiftRate(${s.id}, ${s.rate})">Edit rate</button>` : ''}
           <button class="btn-sm" onclick="deleteShift(${s.id})">Delete</button>
         </div>
-      </div>`).join('');
-  }
+      </div>`).join('')
+    : '<p style="color:#6b7280;font-size:13px;">No attendance entries yet.</p>';
 }
 
 window.adminEmpAction = async (id, action) => {
@@ -276,32 +177,111 @@ window.deleteShift = async (id) => {
   renderAdmin();
 };
 
+async function exportCSV(type) {
+  try {
+    const res = await fetch(`/api/admin/export.csv?type=${type}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const csv = await res.text();
+    const blob = new Blob([csv], { type: 'text/csv' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `rms_${type}.csv`;
+    a.click();
+    showToast('CSV Downloaded.');
+  } catch {
+    showToast('Export failed', true);
+  }
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   initTabs();
-  bindAuthForms();
 
-  const shiftForm = $('shift-form') || $('shiftForm');
-  if (shiftForm) {
-    shiftForm.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      try {
-        await apiFetch('/api/shifts', {
-          method: 'POST',
-          body: JSON.stringify({
-            status: ($('shift-status') || $('shiftStatus'))?.value || 'Present',
-            in_date: ($('in-date') || $('inDate'))?.value,
-            in_time: ($('in-time') || $('inTime'))?.value,
-            out_date: ($('out-date') || $('outDate'))?.value,
-            out_time: ($('out-time') || $('outTime'))?.value,
-          }),
-        });
-        showToast('Saved.');
-        renderEmployee(currentUser.employee);
-      } catch (err) {
-        showToast(err.message, true);
-      }
-    });
-  }
+  $('logout-btn').onclick = () => {
+    token = '';
+    currentUser = null;
+    localStorage.removeItem('rms_token');
+    location.reload();
+  };
+
+  $('form-admin-login').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const [emailEl, pinEl] = e.target.querySelectorAll('input');
+    try {
+      const data = await apiFetch('/api/admin/login', {
+        method: 'POST',
+        body: JSON.stringify({ email: emailEl.value.trim(), pin: pinEl.value.trim() }),
+      });
+      token = data.token;
+      localStorage.setItem('rms_token', token);
+      await loadApp();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  $('form-emp-reg').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const [empEl, nameEl, emailEl, passEl] = e.target.querySelectorAll('input');
+    try {
+      const data = await apiFetch('/api/register', {
+        method: 'POST',
+        body: JSON.stringify({
+          emp_id: empEl.value.trim(),
+          name: nameEl.value.trim(),
+          email: emailEl.value.trim(),
+          password: passEl.value.trim(),
+        }),
+      });
+      showToast(data.message || 'Registered!');
+      e.target.reset();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  $('form-emp-login').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const [idEl, passEl] = e.target.querySelectorAll('input');
+    try {
+      const data = await apiFetch('/api/login', {
+        method: 'POST',
+        body: JSON.stringify({ identifier: idEl.value.trim(), password: passEl.value.trim() }),
+      });
+      token = data.token;
+      localStorage.setItem('rms_token', token);
+      await loadApp();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  $('shift-status').addEventListener('change', (e) => {
+    $('present-fields').style.display = e.target.value === 'Absent' ? 'none' : 'block';
+  });
+
+  $('shift-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await apiFetch('/api/shifts', {
+        method: 'POST',
+        body: JSON.stringify({
+          status: $('shift-status').value,
+          in_date: $('in-date').value,
+          in_time: $('in-time').value,
+          out_date: $('out-date').value,
+          out_time: $('out-time').value,
+        }),
+      });
+      showToast('Saved.');
+      renderEmployee(currentUser.employee);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  $('btn-payroll-csv').onclick = () => exportCSV('payroll');
+  $('btn-detailed-csv').onclick = () => exportCSV('detailed');
 
   loadApp();
 });
