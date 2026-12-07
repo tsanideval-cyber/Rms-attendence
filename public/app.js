@@ -1,144 +1,307 @@
-const app = document.getElementById('app');
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const inr = n => '₹' + Number(n || 0).toFixed(2);
-const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+const API = '';
+let token = localStorage.getItem('rms_token') || '';
+let currentUser = null;
+let allEmployees = [];
+let allShifts = [];
 
-async function api(path, opts = {}) {
-  const r = await fetch(path, { credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, ...opts, body: opts.body ? JSON.stringify(opts.body) : undefined });
-  const t = await r.text(); let d = {}; try { d = JSON.parse(t); } catch (e) {}
-  if (!r.ok) throw new Error(d.error || 'Request failed');
-  return d;
+const $ = (id) => document.getElementById(id);
+
+function showToast(msg, isError = false) {
+  let toast = document.querySelector('.toast');
+  if (!toast) {
+    toast = document.createElement('div');
+    toast.className = 'toast';
+    document.body.appendChild(toast);
+  }
+  toast.textContent = msg;
+  toast.style.background = isError ? '#dc2626' : '#111827';
+  toast.classList.add('show');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => toast.classList.remove('show'), 2500);
 }
 
-function toast(msg, err) {
-  const t = document.getElementById('toast'); t.textContent = msg; t.className = 'show' + (err ? ' err' : '');
-  clearTimeout(toast.t); toast.t = setTimeout(() => t.className = '', 2500);
+async function apiFetch(url, opts = {}) {
+  const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(API + url, { ...opts, headers });
+  const text = await res.text();
+  let data = {};
+  try { data = JSON.parse(text); } catch { data = { error: text }; }
+  if (!res.ok) throw new Error(data.error || 'Request failed');
+  return data;
 }
 
-const guard = fn => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message, true); } };
-const logoutBtn = document.getElementById('logoutBtn');
-logoutBtn.onclick = guard(async () => { await api('/api/logout', { method: 'POST' }); init(); });
-
-function modal(title, fields, onSubmit, note) {
-  const m = document.getElementById('modal');
-  m.innerHTML = `<div class="box"><h3>${esc(title)}</h3>${note ? `<p class="muted">${esc(note)}</p>` : ''}<form id="mf">${fields.map(f => f.type === 'select'
-    ? `<label>${esc(f.label)}</label><select name="${f.name}">${f.options.map(o => `<option ${o === f.value ? 'selected' : ''}>${o}</option>`).join('')}</select>`
-    : `<label>${esc(f.label)}</label><input name="${f.name}" type="${f.type || 'text'}" value="${esc(f.value ?? '')}" ${f.step ? `step="${f.step}"` : ''}>`).join('')}
-    <button class="primary full">Confirm</button><button type="button" class="full" id="mc">Cancel</button></form></div>`;
-  m.hidden = false;
-  document.getElementById('mc').onclick = () => m.hidden = true;
-  document.getElementById('mf').onsubmit = guard(async e => { e.preventDefault(); await onSubmit(Object.fromEntries(new FormData(e.target))); m.hidden = true; });
-}
-
-const cards = s => `<div class="grid"><div class="stat"><small>Total Present Days</small><b>${s.present}</b></div><div class="stat"><small>Total Absent Days</small><b>${s.absent}</b></div>
-  <div class="stat"><small>Total Working Hours</small><b>${Number(s.hours).toFixed(2)}</b></div><div class="stat"><small>Total Payable Earnings</small><b>${inr(s.earnings)}</b></div></div>`;
-
-// ---------- Auth: 3 tabs ----------
-function authView(mode = 'login') {
-  logoutBtn.hidden = true;
-  const forms = {
-    login: `<label>Employee ID or Email</label><input name="identifier" required autocomplete="username">
-      <label>Password</label><input name="password" type="password" required autocomplete="current-password">`,
-    reg: `<label>Employee ID</label><input name="empId" required>
-      <label>Full Name</label><input name="name" required>
-      <label>Email</label><input name="email" type="email" required>
-      <label>Password (min 6 characters)</label><input name="password" type="password" minlength="6" required>`,
-    admin: `<label>Admin Email</label><input name="email" type="email" required autocomplete="username">
-      <label>6-digit PIN</label><input name="password" type="password" inputmode="numeric" maxlength="6" required autocomplete="current-password">`
-  };
-  const names = { login: 'Employee Login', reg: 'Employee Register', admin: 'Admin Login' };
-  app.innerHTML = `<div class="card"><div class="tabs">${Object.keys(names).map(k => `<button data-m="${k}" class="${mode === k ? 'on' : ''}">${names[k]}</button>`).join('')}</div>
-    <form id="af">${forms[mode]}<button class="primary full">${mode === 'reg' ? 'Register' : 'Login'}</button></form>
-    ${mode === 'reg' ? '<p class="muted">New accounts stay pending until the admin approves them.</p>' : ''}</div>`;
-  app.querySelectorAll('[data-m]').forEach(b => b.onclick = () => authView(b.dataset.m));
-  document.getElementById('af').onsubmit = guard(async e => {
-    e.preventDefault(); const b = Object.fromEntries(new FormData(e.target));
-    if (mode === 'login') { await api('/api/login', { method: 'POST', body: b }); init(); }
-    else if (mode === 'admin') { await api('/api/admin/login', { method: 'POST', body: b }); init(); }
-    else { const r = await api('/api/register', { method: 'POST', body: b }); toast(r.message); authView('login'); }
+// टैब स्विच करना (Employee Login / Employee Register / Admin Login)
+function initTabs() {
+  document.querySelectorAll('[data-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.getAttribute('data-tab');
+      document.querySelectorAll('[data-tab]').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      document.querySelectorAll('.tab-panel, .auth-panel, form[data-panel]').forEach((p) => {
+        const match = p.id === target || p.getAttribute('data-panel') === target;
+        p.style.display = match ? 'block' : 'none';
+      });
+    });
   });
 }
 
-// ---------- Employee ----------
-async function employeeView() {
-  logoutBtn.hidden = false;
-  const { profile: p, shifts, summary } = await api('/api/shifts');
-  const list = shifts.map(x => `<div class="item"><div class="between"><b>${x.status === 'Absent' ? 'Absent' : x.in_date}</b><b>${inr(x.earnings)}</b></div>
-    ${x.status === 'Absent' ? `<div class="muted">${x.in_date}</div>` : `<div class="muted">In ${x.in_date} ${x.in_time}<br>Out ${x.out_date} ${x.out_time}<br>${x.hours.toFixed(2)} h × ${inr(x.rate)}</div>`}</div>`).join('');
-  const form = p.status === 'approved' ? `<div class="card"><h3>Add attendance</h3><form id="sf">
-    <label>Status</label><select name="status" id="ss"><option>Present</option><option>Absent</option></select>
-    <div class="row"><div><label>In Date</label><input type="date" name="in_date" value="${today()}" required></div><div class="tm"><label>In Time</label><input type="time" name="in_time"></div></div>
-    <div class="row tm"><div><label>Out Date</label><input type="date" name="out_date" value="${today()}"></div><div><label>Out Time</label><input type="time" name="out_time"></div></div>
-    <label>Hourly Rate (₹)</label><input value="${Number(p.rate).toFixed(2)}" readonly>
-    <button class="primary full">Save</button></form></div>`
-    : `<div class="card"><h3>Add attendance</h3><p class="muted">Your account is <b>${esc(p.status)}</b>. You can submit attendance once the admin approves it.</p></div>`;
-  app.innerHTML = cards(summary) + form + `<div class="card"><h3>Shift history</h3>${list || '<div class="muted">No records yet</div>'}</div>`;
-  const f = document.getElementById('sf');
-  if (f) {
-    const sync = () => app.querySelectorAll('.tm').forEach(e => e.style.display = f.status.value === 'Absent' ? 'none' : '');
-    f.status.onchange = sync;
-    f.onsubmit = guard(async e => {
-      e.preventDefault(); const b = Object.fromEntries(new FormData(f));
-      if (b.status === 'Present') {
-        if (!b.in_time || !b.out_date || !b.out_time) throw new Error('Fill In Time, Out Date and Out Time');
-        if (new Date(b.out_date + 'T' + b.out_time) <= new Date(b.in_date + 'T' + b.in_time)) throw new Error('Out must be after In');
-      }
-      await api('/api/shifts', { method: 'POST', body: b }); toast('Saved.'); employeeView();
-    });
+// सभी लॉगिन और रजिस्टर फ़ॉर्म को जोड़ना
+function bindAuthForms() {
+  document.querySelectorAll('form').forEach((form) => {
+    const id = (form.id || '').toLowerCase();
+    const panel = (form.getAttribute('data-panel') || '').toLowerCase();
+
+    // 1. Admin Login
+    if (id.includes('admin') || panel.includes('admin')) {
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const inputs = form.querySelectorAll('input');
+        const email = inputs[0]?.value.trim();
+        const pin = inputs[1]?.value.trim();
+        try {
+          const data = await apiFetch('/api/admin/login', {
+            method: 'POST',
+            body: JSON.stringify({ email, pin }),
+          });
+          token = data.token;
+          localStorage.setItem('rms_token', token);
+          await loadApp();
+        } catch (err) {
+          showToast(err.message, true);
+        }
+      });
+    }
+    // 2. Employee Register
+    else if (id.includes('reg') || panel.includes('reg')) {
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const inputs = form.querySelectorAll('input');
+        const emp_id = inputs[0]?.value.trim();
+        const name = inputs[1]?.value.trim();
+        const email = inputs[2]?.value.trim();
+        const password = inputs[3]?.value.trim();
+        try {
+          const data = await apiFetch('/api/register', {
+            method: 'POST',
+            body: JSON.stringify({ emp_id, name, email, password }),
+          });
+          showToast(data.message || 'Registered! Wait for Admin approval.');
+          form.reset();
+        } catch (err) {
+          showToast(err.message, true);
+        }
+      });
+    }
+    // 3. Employee Login
+    else if (id.includes('login') || id.includes('emp') || panel.includes('login')) {
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const inputs = form.querySelectorAll('input');
+        const identifier = inputs[0]?.value.trim();
+        const password = inputs[1]?.value.trim();
+        try {
+          const data = await apiFetch('/api/login', {
+            method: 'POST',
+            body: JSON.stringify({ identifier, password }),
+          });
+          token = data.token;
+          localStorage.setItem('rms_token', token);
+          await loadApp();
+        } catch (err) {
+          showToast(err.message, true);
+        }
+      });
+    }
+  });
+}
+
+function logout() {
+  token = '';
+  currentUser = null;
+  localStorage.removeItem('rms_token');
+  location.reload();
+}
+
+async function loadApp() {
+  if (!token) return;
+  try {
+    const me = await apiFetch('/api/me');
+    currentUser = me;
+    const authSec = $('auth-section') || $('authSection') || document.querySelector('.auth-card, .auth-container');
+    if (authSec) authSec.style.display = 'none';
+    const logoutBtn = $('logout-btn') || $('logoutBtn') || document.querySelector('.logout-btn');
+    if (logoutBtn) {
+      logoutBtn.style.display = 'inline-block';
+      logoutBtn.onclick = logout;
+    }
+
+    if (me.role === 'admin') {
+      const empView = $('employee-dashboard') || $('employeeDashboard');
+      const admView = $('admin-dashboard') || $('adminDashboard');
+      if (empView) empView.style.display = 'none';
+      if (admView) admView.style.display = 'block';
+      await renderAdmin();
+    } else {
+      const admView = $('admin-dashboard') || $('adminDashboard');
+      const empView = $('employee-dashboard') || $('employeeDashboard');
+      if (admView) admView.style.display = 'none';
+      if (empView) empView.style.display = 'block';
+      await renderEmployee(me.employee);
+    }
+  } catch {
+    localStorage.removeItem('rms_token');
+    token = '';
   }
 }
 
-// ---------- Admin ----------
-let F = { q: '', from: '', to: '' };
-async function adminView() {
-  logoutBtn.hidden = false;
-  const [sum, { employees }, { shifts }] = await Promise.all([api('/api/admin/summary'), api('/api/admin/employees'), api('/api/admin/shifts?' + new URLSearchParams(F))]);
-  const emps = employees.map(e => `<div class="item"><div class="between"><b>${esc(e.name)}<span class="id">${esc(e.emp_id)}</span></b><span class="st ${e.status}">${e.status}</span></div>
-    <div class="muted">${esc(e.email)}<br>Rate: ${inr(e.rate)} · Present ${e.present} · Absent ${e.absent} · ${e.hours.toFixed(2)} h · ${inr(e.earnings)}</div>
-    ${e.status === 'pending' ? `<button class="sm primary" data-a="st" data-id="${e.id}" data-v="approved">Approve</button>` : ''}
-    <button class="sm" data-a="st" data-id="${e.id}" data-v="${e.status === 'disabled' ? 'approved' : 'disabled'}">${e.status === 'disabled' ? 'Enable' : 'Disable'}</button>
-    <button class="sm" data-a="rate" data-id="${e.id}" data-r="${e.rate}">Set rate</button>
-    <button class="sm" data-a="pw" data-id="${e.id}">Reset OTP</button></div>`).join('');
-  const log = shifts.map(s => `<div class="item"><div class="between"><b>${esc(s.name)} (${esc(s.emp_id)})</b>${s.status === 'Absent' ? '<b>Absent</b>' : `<b>${inr(s.earnings)}</b>`}</div>
-    <div class="muted">${s.status === 'Absent' ? s.in_date : `In ${s.in_date} ${s.in_time}<br>Out ${s.out_date} ${s.out_time}<br>${s.hours.toFixed(2)} h × ${inr(s.rate)}`}</div>
-    ${s.status === 'Present' ? `<button class="sm" data-a="er" data-id="${s.id}">Edit rate</button>` : ''}<button class="sm" data-a="del" data-id="${s.id}">Delete</button></div>`).join('');
-  app.innerHTML = cards(sum) + `<div class="card"><h3>Employees</h3>${emps || '<div class="muted">No employees yet</div>'}</div>
-    <div class="card"><h3>Attendance log</h3><div class="pills"><button class="pill primary" id="cp">Payroll CSV</button><button class="pill" id="cdl">Detailed CSV</button></div>
-    <div class="filters"><input id="fq" placeholder="Search name or ID" value="${esc(F.q)}"><input id="ff" type="date" value="${F.from}"><input id="ft" type="date" value="${F.to}"></div>
-    <button class="sm" id="fa">Apply filter</button>${log || '<div class="muted">No records</div>'}</div>`;
-  const read = () => F = { q: document.getElementById('fq').value, from: document.getElementById('ff').value, to: document.getElementById('ft').value };
-  document.getElementById('fa').onclick = () => { read(); adminView(); };
-  document.getElementById('cp').onclick = guard(() => { read(); return exportCsv('payroll'); });
-  document.getElementById('cdl').onclick = guard(() => { read(); return exportCsv('detailed'); });
-  app.querySelectorAll('[data-a]').forEach(b => b.onclick = guard(async () => {
-    const id = b.dataset.id, a = b.dataset.a;
-    if (a === 'st') { await api(`/api/admin/employees/${id}/status`, { method: 'POST', body: { status: b.dataset.v } }); toast('Updated.'); adminView(); }
-    if (a === 'rate') modal('Set hourly rate (₹)', [{ name: 'rate', label: 'Rate', type: 'number', step: 'any', value: b.dataset.r }], async v => { await api(`/api/admin/employees/${id}/rate`, { method: 'POST', body: v }); toast('Rate saved.'); adminView(); });
-    if (a === 'pw') modal('Reset OTP / Password', [{ name: 'password', label: 'New password (min 6 characters)' }], async v => { await api(`/api/admin/employees/${id}/password`, { method: 'POST', body: v }); toast('Password reset.'); });
-    if (a === 'del') modal('Delete this entry?', [], async () => { await api('/api/admin/shifts/' + id, { method: 'DELETE' }); toast('Deleted.'); adminView(); });
-    if (a === 'er') { const s = shifts.find(x => x.id == id);
-      modal('Edit rate for this shift', [{ name: 'rate', label: 'Rate (₹)', type: 'number', step: 'any', value: s.rate }], async v => {
-        await api('/api/admin/shifts/' + id, { method: 'PUT', body: { in_date: s.in_date, in_time: s.in_time, out_date: s.out_date, out_time: s.out_time, status: s.status, rate: v.rate } }); toast('Updated.'); adminView(); }); }
-  }));
+async function renderEmployee(emp) {
+  const shifts = await apiFetch('/api/shifts');
+  const present = shifts.filter((s) => s.status === 'Present').length;
+  const absent = shifts.filter((s) => s.status === 'Absent').length;
+  const hours = shifts.reduce((a, b) => a + Number(b.hours || 0), 0);
+  const earnings = shifts.reduce((a, b) => a + Number(b.earnings || 0), 0);
+
+  if ($('emp-present')) $('emp-present').textContent = present;
+  if ($('emp-absent')) $('emp-absent').textContent = absent;
+  if ($('emp-hours')) $('emp-hours').textContent = hours.toFixed(2);
+  if ($('emp-earnings')) $('emp-earnings').textContent = `₹${earnings.toFixed(2)}`;
+  if ($('emp-rate')) $('emp-rate').value = Number(emp.hourly_rate || 0).toFixed(2);
+
+  const list = $('shift-history') || $('shiftHistory');
+  if (list) {
+    list.innerHTML = shifts.length
+      ? shifts.map((s) => `
+        <div class="card shift-item" style="margin-bottom:10px;padding:12px;">
+          <div style="display:flex;justify-content:space-between;font-weight:600;">
+            <span>${s.status === 'Absent' ? 'Absent' : 'Present'}</span>
+            <span>₹${Number(s.earnings).toFixed(2)}</span>
+          </div>
+          <div style="font-size:13px;color:#4b5563;margin-top:4px;">
+            ${s.status === 'Absent' ? s.in_date : `In ${s.in_date} ${s.in_time} · Out ${s.out_date} ${s.out_time}<br>${Number(s.hours).toFixed(2)} h × ₹${Number(s.rate).toFixed(2)}`}
+          </div>
+        </div>`).join('')
+      : '<p style="color:#6b7280;font-size:14px;">No shifts yet.</p>';
+  }
 }
 
-// CSV export: download button plus copy/share fallback for Android WebView
-async function exportCsv(type) {
-  const r = await fetch('/api/admin/export.csv?' + new URLSearchParams({ ...F, type }), { credentials: 'same-origin' });
-  if (!r.ok) throw new Error('Export failed');
-  const text = await r.text(), name = `rms-${type}.csv`, m = document.getElementById('modal');
-  m.innerHTML = `<div class="box"><h3>${type === 'payroll' ? 'Payroll' : 'Detailed'} CSV</h3><p class="muted">Tap Download. If your app blocks downloads, use Copy or Share.</p>
-    <textarea id="csvt" rows="7" readonly>${esc(text)}</textarea><button class="primary full" id="cd">Download</button><button class="full" id="cc">Copy</button><button class="full" id="cs">Share</button><button class="full" id="cx">Close</button></div>`;
-  m.hidden = false;
-  document.getElementById('cd').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv' })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); };
-  document.getElementById('cc').onclick = async () => { try { await navigator.clipboard.writeText(text); } catch (e) { const t = document.getElementById('csvt'); t.select(); document.execCommand('copy'); } toast('Copied.'); };
-  document.getElementById('cs').onclick = async () => { try { const f = new File([text], name, { type: 'text/csv' }); if (navigator.canShare && navigator.canShare({ files: [f] })) await navigator.share({ files: [f] }); else await navigator.share({ title: name, text }); } catch (e) { toast('Share not available', true); } };
-  document.getElementById('cx').onclick = () => m.hidden = true;
+async function renderAdmin() {
+  const [summary, employees, shifts] = await Promise.all([
+    apiFetch('/api/admin/summary'),
+    apiFetch('/api/admin/employees'),
+    apiFetch('/api/admin/shifts'),
+  ]);
+  allEmployees = employees;
+  allShifts = shifts;
+
+  if ($('adm-present')) $('adm-present').textContent = summary.present_days;
+  if ($('adm-absent')) $('adm-absent').textContent = summary.absent_days;
+  if ($('adm-hours')) $('adm-hours').textContent = Number(summary.total_hours).toFixed(2);
+  if ($('adm-earnings')) $('adm-earnings').textContent = `₹${Number(summary.total_earnings).toFixed(2)}`;
+
+  const empList = $('admin-employees') || $('adminEmployees');
+  if (empList) {
+    empList.innerHTML = employees.map((e) => `
+      <div class="emp-item" style="border-bottom:1px solid #e5e7eb;padding:12px 0;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong>${e.name} <span style="font-size:12px;background:#e5e7eb;padding:2px 6px;border-radius:4px;">${e.emp_id}</span></strong>
+          <span style="font-size:12px;color:#4b5563;">${e.status}</span>
+        </div>
+        <div style="font-size:12px;color:#6b7280;">${e.email}</div>
+        <div style="font-size:12px;color:#374151;margin:4px 0;">
+          Rate: ${Number(e.hourly_rate) > 0 ? '₹' + Number(e.hourly_rate).toFixed(2) : 'not set'} · Present ${e.present_days} · Absent ${e.absent_days} · ${Number(e.total_hours).toFixed(2)} h · ₹${Number(e.total_earnings).toFixed(2)}
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
+          ${e.status === 'pending' ? `<button class="btn-sm" onclick="adminEmpAction(${e.id}, 'approve')">Approve</button>` : ''}
+          <button class="btn-sm" onclick="adminEmpAction(${e.id}, '${e.status === 'disabled' ? 'enable' : 'disable'}')">${e.status === 'disabled' ? 'Enable' : 'Disable'}</button>
+          <button class="btn-sm" onclick="adminEmpAction(${e.id}, 'rate')">Set rate</button>
+          <button class="btn-sm" onclick="adminEmpAction(${e.id}, 'reset')">Reset OTP</button>
+        </div>
+      </div>`).join('');
+  }
+
+  const logList = $('admin-shifts') || $('adminShifts');
+  if (logList) {
+    logList.innerHTML = shifts.map((s) => `
+      <div class="log-item" style="border-bottom:1px solid #e5e7eb;padding:12px 0;">
+        <div style="display:flex;justify-content:space-between;font-weight:600;">
+          <span>${s.name} (${s.emp_id})</span>
+          <span>${s.status === 'Absent' ? 'Absent' : '₹' + Number(s.earnings).toFixed(2)}</span>
+        </div>
+        <div style="font-size:12px;color:#4b5563;margin:4px 0;">
+          ${s.status === 'Absent' ? s.in_date : `In ${s.in_date} ${s.in_time}<br>Out ${s.out_date} ${s.out_time}<br>${Number(s.hours).toFixed(2)} h × ₹${Number(s.rate).toFixed(2)}`}
+        </div>
+        <div style="display:flex;gap:6px;margin-top:6px;">
+          ${s.status === 'Present' ? `<button class="btn-sm" onclick="editShiftRate(${s.id}, ${s.rate})">Edit rate</button>` : ''}
+          <button class="btn-sm" onclick="deleteShift(${s.id})">Delete</button>
+        </div>
+      </div>`).join('');
+  }
 }
 
-async function init() {
-  try { const me = await api('/api/me'); if (me.role === 'admin') await adminView(); else await employeeView(); }
-  catch (e) { authView(); }
-}
-init();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+window.adminEmpAction = async (id, action) => {
+  try {
+    if (action === 'approve') await apiFetch(`/api/admin/employees/${id}`, { method: 'PATCH', body: JSON.stringify({ status: 'approved' }) });
+    if (action === 'disable') await apiFetch(`/api/admin/employees/${id}`, { method: 'PATCH', body: JSON.stringify({ status: 'disabled' }) });
+    if (action === 'enable') await apiFetch(`/api/admin/employees/${id}`, { method: 'PATCH', body: JSON.stringify({ status: 'approved' }) });
+    if (action === 'rate') {
+      const r = prompt('Enter hourly rate (₹):', '58.33');
+      if (r === null) return;
+      await apiFetch(`/api/admin/employees/${id}`, { method: 'PATCH', body: JSON.stringify({ hourly_rate: parseFloat(r) || 0 }) });
+    }
+    if (action === 'reset') {
+      const p = prompt('Enter new password (min 6 chars):', '123456');
+      if (!p || p.length < 6) return;
+      await apiFetch(`/api/admin/employees/${id}`, { method: 'PATCH', body: JSON.stringify({ new_password: p }) });
+    }
+    showToast('Saved.');
+    renderAdmin();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+};
+
+window.editShiftRate = async (id, oldRate) => {
+  const r = prompt('Edit hourly rate (₹):', oldRate);
+  if (r === null) return;
+  await apiFetch(`/api/admin/shifts/${id}`, { method: 'PATCH', body: JSON.stringify({ rate: parseFloat(r) || 0 }) });
+  showToast('Saved.');
+  renderAdmin();
+};
+
+window.deleteShift = async (id) => {
+  if (!confirm('Delete this entry?')) return;
+  await apiFetch(`/api/admin/shifts/${id}`, { method: 'DELETE' });
+  showToast('Deleted.');
+  renderAdmin();
+};
+
+document.addEventListener('DOMContentLoaded', () => {
+  initTabs();
+  bindAuthForms();
+
+  const shiftForm = $('shift-form') || $('shiftForm');
+  if (shiftForm) {
+    shiftForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        await apiFetch('/api/shifts', {
+          method: 'POST',
+          body: JSON.stringify({
+            status: ($('shift-status') || $('shiftStatus'))?.value || 'Present',
+            in_date: ($('in-date') || $('inDate'))?.value,
+            in_time: ($('in-time') || $('inTime'))?.value,
+            out_date: ($('out-date') || $('outDate'))?.value,
+            out_time: ($('out-time') || $('outTime'))?.value,
+          }),
+        });
+        showToast('Saved.');
+        renderEmployee(currentUser.employee);
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  }
+
+  loadApp();
+});
