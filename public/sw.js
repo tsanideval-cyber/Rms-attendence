@@ -1,15 +1,13 @@
 const express = require('express');
 const { Pool } = require('pg');
-const bcrypt = require('bcryptjs');
-const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
 const path = require('path');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
-const JWT_SECRET = process.env.JWT_SECRET || 'rms_attendance_secret_key_2026';
+const SECRET = process.env.JWT_SECRET || 'rms_secret_key_2026';
 
-// दोनों ईमेल सपोर्ट (tsanideval@gmail.com और tsanideval@mail.com) + PIN 990597
-const ADMIN_EMAILS = ['tsanideval@gmail.com', 'tsanideval@mail.com'];
+const ADMIN_EMAIL = 'tsanideval@gmail.com';
 const ADMIN_PIN = '990597';
 
 const pool = new Pool({
@@ -19,6 +17,23 @@ const pool = new Pool({
 
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
+
+// बिना बाहरी पैकेज के पासवर्ड हैश और टोकन बनाने का सुरक्षित तरीका
+function hashPass(p) {
+  return crypto.createHmac('sha256', SECRET).update(String(p)).digest('hex');
+}
+function makeToken(payload) {
+  const data = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const sig = crypto.createHmac('sha256', SECRET).update(data).digest('base64url');
+  return `${data}.${sig}`;
+}
+function verifyToken(token) {
+  if (!token || !token.includes('.')) return null;
+  const [data, sig] = token.split('.');
+  const expected = crypto.createHmac('sha256', SECRET).update(data).digest('base64url');
+  if (sig !== expected) return null;
+  return JSON.parse(Buffer.from(data, 'base64url').toString('utf8'));
+}
 
 async function initDB() {
   await pool.query(`
@@ -33,7 +48,6 @@ async function initDB() {
       created_at TIMESTAMP DEFAULT NOW()
     );
   `);
-
   await pool.query(`
     CREATE TABLE IF NOT EXISTS shifts (
       id SERIAL PRIMARY KEY,
@@ -49,22 +63,17 @@ async function initDB() {
       created_at TIMESTAMP DEFAULT NOW()
     );
   `);
-
-  // पुराने स्टेटस को नए स्टेटस में बदलें
   await pool.query(`UPDATE employees SET status = 'disabled' WHERE LOWER(status) IN ('rejected', 'deactivated')`);
   await pool.query(`UPDATE employees SET status = LOWER(status)`);
 }
 
-function authMiddleware(req, res, next) {
-  const header = req.headers.authorization || '';
-  const token = header.startsWith('Bearer ') ? header.slice(7) : null;
-  if (!token) return res.status(401).json({ error: 'Unauthorized' });
-  try {
-    req.user = jwt.verify(token, JWT_SECRET);
-    next();
-  } catch {
-    return res.status(401).json({ error: 'Invalid token' });
-  }
+function auth(req, res, next) {
+  const h = req.headers.authorization || '';
+  const token = h.startsWith('Bearer ') ? h.slice(7) : '';
+  const user = verifyToken(token);
+  if (!user) return res.status(401).json({ error: 'Unauthorized' });
+  req.user = user;
+  next();
 }
 
 function adminOnly(req, res, next) {
@@ -74,9 +83,7 @@ function adminOnly(req, res, next) {
 
 function calcShift(status, inDate, inTime, outDate, outTime, rate) {
   const r = Number(rate) || 0;
-  if (status === 'Absent') {
-    return { hours: 0, rate: r, earnings: 0 };
-  }
+  if (status === 'Absent') return { hours: 0, rate: r, earnings: 0 };
   const start = new Date(`${inDate}T${inTime}`);
   const end = new Date(`${outDate}T${outTime}`);
   let diffMs = end - start;
@@ -87,19 +94,21 @@ function calcShift(status, inDate, inTime, outDate, outTime, rate) {
   return { hours, rate: r, earnings };
 }
 
-// 1. Admin Login (दोनों रूट सपोर्ट ताकि कभी Not Found न आए)
-const handleAdminLogin = (req, res) => {
+// Admin Login (सभी संभावित Admin लॉगिन रूट्स एक साथ सपोर्टेड)
+function adminLoginHandler(req, res) {
   const email = String(req.body.email || '').trim().toLowerCase();
   const pin = String(req.body.pin || req.body.password || '').trim();
-  if (!ADMIN_EMAILS.includes(email) || pin !== ADMIN_PIN) {
+  if (email !== ADMIN_EMAIL || pin !== ADMIN_PIN) {
     return res.status(401).json({ error: 'Invalid Admin Email or PIN' });
   }
-  const token = jwt.sign({ role: 'admin', email }, JWT_SECRET, { expiresIn: '30d' });
-  res.json({ token, role: 'admin', email });
-};
-app.post('/api/admin/login', handleAdminLogin);
+  const token = makeToken({ role: 'admin', email: ADMIN_EMAIL });
+  res.json({ token, role: 'admin', email: ADMIN_EMAIL, user: { role: 'admin', email: ADMIN_EMAIL } });
+}
+app.post('/api/admin/login', adminLoginHandler);
+app.post('/api/admin-login', adminLoginHandler);
+app.post('/api/auth/admin', adminLoginHandler);
 
-// 2. Employee Register
+// Employee Register
 app.post('/api/register', async (req, res) => {
   try {
     const emp_id = String(req.body.emp_id || req.body.empId || '').trim();
@@ -110,14 +119,13 @@ app.post('/api/register', async (req, res) => {
     if (!emp_id || !name || !email || password.length < 6) {
       return res.status(400).json({ error: 'Fill all fields (password min 6 chars)' });
     }
-    if (ADMIN_EMAILS.includes(email)) {
+    if (email === ADMIN_EMAIL) {
       return res.status(400).json({ error: 'This email is reserved for Admin' });
     }
 
-    const hash = await bcrypt.hash(password, 10);
     await pool.query(
       `INSERT INTO employees (emp_id, name, email, password_hash, status) VALUES ($1, $2, $3, $4, 'pending')`,
-      [emp_id, name, email, hash]
+      [emp_id, name, email, hashPass(password)]
     );
     res.json({ message: 'Registered! Wait for Admin approval.' });
   } catch (err) {
@@ -126,13 +134,13 @@ app.post('/api/register', async (req, res) => {
   }
 });
 
-// 3. Employee Login
+// Employee Login
 app.post('/api/login', async (req, res) => {
   try {
     const identifier = String(req.body.identifier || req.body.email || req.body.emp_id || '').trim().toLowerCase();
     const password = String(req.body.password || '').trim();
 
-    if (ADMIN_EMAILS.includes(identifier)) {
+    if (identifier === ADMIN_EMAIL) {
       return res.status(400).json({ error: 'Please use the Admin Login tab' });
     }
 
@@ -141,40 +149,38 @@ app.post('/api/login', async (req, res) => {
       [identifier]
     );
     const emp = rows[0];
-    if (!emp) return res.status(401).json({ error: 'Employee not found' });
-
-    const ok = await bcrypt.compare(password, emp.password_hash);
-    if (!ok) return res.status(401).json({ error: 'Wrong password' });
-
+    if (!emp || emp.password_hash !== hashPass(password)) {
+      return res.status(401).json({ error: 'Invalid credentials' });
+    }
     if (emp.status === 'pending') return res.status(403).json({ error: 'Account pending Admin approval' });
     if (emp.status === 'disabled') return res.status(403).json({ error: 'Account is disabled' });
 
-    const token = jwt.sign({ role: 'employee', id: emp.id, emp_id: emp.emp_id }, JWT_SECRET, { expiresIn: '30d' });
-    res.json({
-      token,
-      role: 'employee',
-      employee: { id: emp.id, emp_id: emp.emp_id, name: emp.name, email: emp.email, hourly_rate: Number(emp.hourly_rate) }
-    });
+    const token = makeToken({ role: 'employee', id: emp.id, emp_id: emp.emp_id });
+    const empData = { id: emp.id, emp_id: emp.emp_id, name: emp.name, email: emp.email, hourly_rate: Number(emp.hourly_rate) };
+    res.json({ token, role: 'employee', employee: empData, user: empData });
   } catch {
     res.status(500).json({ error: 'Login failed' });
   }
 });
 
-// 4. Current User Info
-app.get('/api/me', authMiddleware, async (req, res) => {
-  if (req.user.role === 'admin') return res.json({ role: 'admin', email: req.user.email });
+// Current User
+app.get('/api/me', auth, async (req, res) => {
+  if (req.user.role === 'admin') {
+    return res.json({ role: 'admin', email: ADMIN_EMAIL, user: { role: 'admin', email: ADMIN_EMAIL } });
+  }
   const { rows } = await pool.query(`SELECT id, emp_id, name, email, status, hourly_rate FROM employees WHERE id = $1`, [req.user.id]);
   if (!rows[0]) return res.status(404).json({ error: 'Not found' });
-  res.json({ role: 'employee', employee: { ...rows[0], hourly_rate: Number(rows[0].hourly_rate) } });
+  const empData = { ...rows[0], hourly_rate: Number(rows[0].hourly_rate) };
+  res.json({ role: 'employee', employee: empData, user: empData });
 });
 
-// 5. Employee Shifts (Get & Add)
-app.get('/api/shifts', authMiddleware, async (req, res) => {
+// Shifts
+app.get('/api/shifts', auth, async (req, res) => {
   const { rows } = await pool.query(`SELECT * FROM shifts WHERE employee_id = $1 ORDER BY id DESC`, [req.user.id]);
   res.json(rows);
 });
 
-app.post('/api/shifts', authMiddleware, async (req, res) => {
+app.post('/api/shifts', auth, async (req, res) => {
   try {
     const { rows: empRows } = await pool.query(`SELECT hourly_rate, status FROM employees WHERE id = $1`, [req.user.id]);
     const emp = empRows[0];
@@ -202,8 +208,8 @@ app.post('/api/shifts', authMiddleware, async (req, res) => {
   }
 });
 
-// 6. Admin Summary & Employees
-app.get('/api/admin/summary', authMiddleware, adminOnly, async (req, res) => {
+// Admin Summary & Employees
+app.get('/api/admin/summary', auth, adminOnly, async (req, res) => {
   const { rows } = await pool.query(`
     SELECT
       COALESCE(SUM(CASE WHEN status = 'Present' THEN 1 ELSE 0 END), 0)::int AS present_days,
@@ -215,7 +221,7 @@ app.get('/api/admin/summary', authMiddleware, adminOnly, async (req, res) => {
   res.json(rows[0]);
 });
 
-app.get('/api/admin/employees', authMiddleware, adminOnly, async (req, res) => {
+app.get('/api/admin/employees', auth, adminOnly, async (req, res) => {
   const { rows } = await pool.query(`
     SELECT e.id, e.emp_id, e.name, e.email, e.status, e.hourly_rate,
       COALESCE(SUM(CASE WHEN s.status = 'Present' THEN 1 ELSE 0 END), 0)::int AS present_days,
@@ -230,7 +236,7 @@ app.get('/api/admin/employees', authMiddleware, adminOnly, async (req, res) => {
   res.json(rows);
 });
 
-app.patch('/api/admin/employees/:id', authMiddleware, adminOnly, async (req, res) => {
+app.patch('/api/admin/employees/:id', auth, adminOnly, async (req, res) => {
   const id = req.params.id;
   if (req.body.status) {
     await pool.query(`UPDATE employees SET status = $1 WHERE id = $2`, [req.body.status, id]);
@@ -239,14 +245,13 @@ app.patch('/api/admin/employees/:id', authMiddleware, adminOnly, async (req, res
     await pool.query(`UPDATE employees SET hourly_rate = $1 WHERE id = $2`, [Number(req.body.hourly_rate) || 0, id]);
   }
   if (req.body.new_password) {
-    const hash = await bcrypt.hash(String(req.body.new_password), 10);
-    await pool.query(`UPDATE employees SET password_hash = $1 WHERE id = $2`, [hash, id]);
+    await pool.query(`UPDATE employees SET password_hash = $1 WHERE id = $2`, [hashPass(req.body.new_password), id]);
   }
   res.json({ ok: true });
 });
 
-// 7. Admin Shifts Log & Edit/Delete
-app.get('/api/admin/shifts', authMiddleware, adminOnly, async (req, res) => {
+// Admin Shifts Log
+app.get('/api/admin/shifts', auth, adminOnly, async (req, res) => {
   const { rows } = await pool.query(`
     SELECT s.*, e.name, e.emp_id
     FROM shifts s
@@ -256,7 +261,7 @@ app.get('/api/admin/shifts', authMiddleware, adminOnly, async (req, res) => {
   res.json(rows);
 });
 
-app.patch('/api/admin/shifts/:id', authMiddleware, adminOnly, async (req, res) => {
+app.patch('/api/admin/shifts/:id', auth, adminOnly, async (req, res) => {
   const id = req.params.id;
   const newRate = Number(req.body.rate) || 0;
   const { rows } = await pool.query(`SELECT * FROM shifts WHERE id = $1`, [id]);
@@ -266,13 +271,13 @@ app.patch('/api/admin/shifts/:id', authMiddleware, adminOnly, async (req, res) =
   res.json({ ok: true });
 });
 
-app.delete('/api/admin/shifts/:id', authMiddleware, adminOnly, async (req, res) => {
+app.delete('/api/admin/shifts/:id', auth, adminOnly, async (req, res) => {
   await pool.query(`DELETE FROM shifts WHERE id = $1`, [req.params.id]);
   res.json({ ok: true });
 });
 
-// 8. CSV Export (Payroll & Detailed)
-app.get('/api/admin/export.csv', authMiddleware, adminOnly, async (req, res) => {
+// CSV Export
+app.get('/api/admin/export.csv', auth, adminOnly, async (req, res) => {
   const type = req.query.type || 'payroll';
   res.setHeader('Content-Type', 'text/csv');
   if (type === 'detailed') {
@@ -296,6 +301,11 @@ app.get('/api/admin/export.csv', authMiddleware, adminOnly, async (req, res) => 
   const lines = ['Employee ID,Name,Hourly Rate,Present Days,Absent Days,Total Hours,Total Earnings'];
   rows.forEach(r => lines.push(`${r.emp_id},"${r.name}",${r.hourly_rate},${r.present_days},${r.absent_days},${r.total_hours},${r.total_earnings}`));
   res.send(lines.join('\n'));
+});
+
+// यदि कोई अनजान /api रूट कॉल हो तो JSON में साफ़ नाम बताए
+app.all('/api/*', (req, res) => {
+  res.status(404).json({ error: `Route not found: ${req.method} ${req.originalUrl}` });
 });
 
 app.get('*', (req, res) => {
