@@ -1,26 +1,127 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#ffffff">
-<title>RMS Attendance</title>
-<link rel="manifest" href="/manifest.json">
-<link rel="icon" href="/icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="/icon-192.png">
-<link rel="stylesheet" href="/style.css">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RMS Attendance</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" href="/icon.svg" />
+  <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
-<header class="top">
-  <div class="brand">
-    <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3z" fill="#2563eb"/><path d="m8.5 12 2.5 2.5 4.5-5" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-    <span>RMS Attendance</span>
-  </div>
-  <button id="logoutBtn" class="outline" hidden>Logout</button>
-</header>
-<main id="app"></main>
-<div id="toast" role="status"></div>
-<div id="modal" class="modal" hidden></div>
-<script src="/app.js"></script>
+  <header class="topbar">
+    <div class="brand">
+      <span class="shield">🛡️</span>
+      <span>RMS Attendance</span>
+    </div>
+    <button id="logout-btn" class="btn-outline" style="display:none;">Logout</button>
+  </header>
+
+  <main class="container">
+    <!-- Auth Section -->
+    <section id="auth-section" class="card auth-card">
+      <div class="tabs">
+        <button type="button" class="tab-btn active" data-tab="panel-emp-login">Employee Login</button>
+        <button type="button" class="tab-btn" data-tab="panel-emp-reg">Employee Register</button>
+        <button type="button" class="tab-btn" data-tab="panel-admin-login">Admin Login</button>
+      </div>
+
+      <!-- Tab 1: Employee Login -->
+      <form id="form-emp-login" class="tab-panel" style="display:block;">
+        <label>Employee ID or Email</label>
+        <input type="text" required placeholder="E1 or email@example.com" />
+        <label>Password</label>
+        <input type="password" required placeholder="••••••" />
+        <button type="submit" class="btn-primary">Login</button>
+      </form>
+
+      <!-- Tab 2: Employee Register -->
+      <form id="form-emp-reg" class="tab-panel" style="display:none;">
+        <label>Employee ID</label>
+        <input type="text" required placeholder="E1" />
+        <label>Full Name</label>
+        <input type="text" required placeholder="Enter full name" />
+        <label>Email</label>
+        <input type="email" required placeholder="name@example.com" />
+        <label>Password (min 6 characters)</label>
+        <input type="password" minlength="6" required placeholder="••••••" />
+        <button type="submit" class="btn-primary">Register</button>
+      </form>
+
+      <!-- Tab 3: Admin Login -->
+      <form id="form-admin-login" class="tab-panel" style="display:none;">
+        <label>Admin Email</label>
+        <input type="email" value="tsanideval@gmail.com" required />
+        <label>6-digit PIN</label>
+        <input type="password" maxlength="6" required placeholder="••••••" />
+        <button type="submit" class="btn-primary">Login</button>
+      </form>
+    </section>
+
+    <!-- Employee Dashboard -->
+    <section id="employee-dashboard" style="display:none;">
+      <div class="grid-2">
+        <div class="card stat-card"><div class="stat-label">Total Present Days</div><div id="emp-present" class="stat-val">0</div></div>
+        <div class="card stat-card"><div class="stat-label">Total Absent Days</div><div id="emp-absent" class="stat-val">0</div></div>
+        <div class="card stat-card"><div class="stat-label">Total Working Hours</div><div id="emp-hours" class="stat-val">0.00</div></div>
+        <div class="card stat-card"><div class="stat-label">Total Payable Earnings</div><div id="emp-earnings" class="stat-val">₹0.00</div></div>
+      </div>
+
+      <div class="card">
+        <h3>Add attendance</h3>
+        <form id="shift-form">
+          <label>Status</label>
+          <select id="shift-status">
+            <option value="Present">Present</option>
+            <option value="Absent">Absent</option>
+          </select>
+          <label>In Date</label>
+          <input type="date" id="in-date" required />
+          <div id="present-fields">
+            <label>In Time</label>
+            <input type="time" id="in-time" />
+            <label>Out Date</label>
+            <input type="date" id="out-date" />
+            <label>Out Time</label>
+            <input type="time" id="out-time" />
+          </div>
+          <label>Hourly Rate (₹)</label>
+          <input type="text" id="emp-rate" readonly />
+          <button type="submit" class="btn-primary">Save</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <h3>Shift history</h3>
+        <div id="shift-history"></div>
+      </div>
+    </section>
+
+    <!-- Admin Dashboard -->
+    <section id="admin-dashboard" style="display:none;">
+      <div class="grid-2">
+        <div class="card stat-card"><div class="stat-label">Total Present Days</div><div id="adm-present" class="stat-val">0</div></div>
+        <div class="card stat-card"><div class="stat-label">Total Absent Days</div><div id="adm-absent" class="stat-val">0</div></div>
+        <div class="card stat-card"><div class="stat-label">Total Working Hours</div><div id="adm-hours" class="stat-val">0.00</div></div>
+        <div class="card stat-card"><div class="stat-label">Total Payable Earnings</div><div id="adm-earnings" class="stat-val">₹0.00</div></div>
+      </div>
+
+      <div class="card">
+        <h3>Employees</h3>
+        <div id="admin-employees"></div>
+      </div>
+
+      <div class="card">
+        <h3>Attendance log</h3>
+        <div class="pill-row">
+          <button type="button" id="btn-payroll-csv" class="btn-pill-blue">Payroll CSV</button>
+          <button type="button" id="btn-detailed-csv" class="btn-pill-white">Detailed CSV</button>
+        </div>
+        <div id="admin-shifts"></div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
 </body>
 </html>
