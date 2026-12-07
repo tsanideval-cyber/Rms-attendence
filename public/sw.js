@@ -1,272 +1,312 @@
 const express = require('express');
-const path = require('path');
+const { Pool } = require('pg');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
-const cookieParser = require('cookie-parser');
-
-// ---- Single-owner admin lock (checked ONLY on the backend) ----
-const ADMIN_EMAIL = 'tsanideval@gmail.com';
-const ADMIN_PASS = '990597';
-const SECRET = process.env.JWT_SECRET || 'rms-attendance-change-this-secret';
-const PROD = process.env.NODE_ENV === 'production' || !!process.env.RENDER;
-const DEFAULT_RATE = 58.33;
+const path = require('path');
 
 const app = express();
-app.set('trust proxy', 1);
+const PORT = process.env.PORT || 3000;
+const JWT_SECRET = process.env.JWT_SECRET || 'rms_attendance_secret_key_2026';
+
+// दोनों ईमेल सपोर्ट (tsanideval@gmail.com और tsanideval@mail.com) + PIN 990597
+const ADMIN_EMAILS = ['tsanideval@gmail.com', 'tsanideval@mail.com'];
+const ADMIN_PIN = '990597';
+
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  ssl: process.env.DATABASE_URL ? { rejectUnauthorized: false } : false,
+});
+
 app.use(express.json());
-app.use(cookieParser());
-
-// ---- Database: PostgreSQL (DATABASE_URL) or local SQLite ----
-const isPg = !!process.env.DATABASE_URL;
-let db;
-if (isPg) {
-  const { Pool } = require('pg');
-  const pool = new Pool({
-    connectionString: process.env.DATABASE_URL,
-    ssl: process.env.PGSSL === 'false' ? false : { rejectUnauthorized: false }
-  });
-  const conv = s => { let i = 0; return s.replace(/\?/g, () => '$' + (++i)); };
-  db = {
-    all: async (s, p = []) => (await pool.query(conv(s), p)).rows,
-    run: async (s, p = []) => { await pool.query(conv(s), p); }
-  };
-} else {
-  const Database = require('better-sqlite3');
-  const sq = new Database(process.env.SQLITE_PATH || path.join(__dirname, 'data.db'));
-  db = {
-    all: async (s, p = []) => sq.prepare(s).all(...p),
-    run: async (s, p = []) => { sq.prepare(s).run(...p); }
-  };
-}
-
-async function initDb() {
-  const id = isPg ? 'SERIAL PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
-  const num = isPg ? 'NUMERIC(10,2)' : 'REAL';
-  await db.run(`CREATE TABLE IF NOT EXISTS users (
-    id ${id}, emp_id TEXT UNIQUE NOT NULL, name TEXT NOT NULL, email TEXT UNIQUE NOT NULL,
-    pass_hash TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
-    rate ${num} NOT NULL DEFAULT ${DEFAULT_RATE}, created_at TEXT NOT NULL)`);
-  await db.run(`CREATE TABLE IF NOT EXISTS shifts (
-    id ${id}, user_id INTEGER NOT NULL, in_date TEXT NOT NULL, in_time TEXT NOT NULL DEFAULT '',
-    out_date TEXT NOT NULL DEFAULT '', out_time TEXT NOT NULL DEFAULT '', status TEXT NOT NULL,
-    hours ${num} NOT NULL DEFAULT 0, rate ${num} NOT NULL DEFAULT 0, earnings ${num} NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL, UNIQUE (user_id, in_date))`);
-  // migrate older status names
-  await db.run("UPDATE users SET status='pending' WHERE status='Pending Approval'");
-  await db.run("UPDATE users SET status='approved' WHERE status='Approved'");
-  await db.run("UPDATE users SET status='disabled' WHERE status IN ('Rejected','Deactivated')");
-}
-
-// ---- Helpers ----
-const r2 = n => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/, TIME_RE = /^\d{2}:\d{2}$/;
-const ts = (d, t) => { const [y, m, da] = d.split('-').map(Number); const [h, mi] = t.split(':').map(Number); return Date.UTC(y, m - 1, da, h, mi); };
-const fixUser = u => u && { ...u, rate: Number(u.rate) };
-const fixShift = s => ({ ...s, hours: Number(s.hours), rate: Number(s.rate), earnings: Number(s.earnings) });
-const lc = s => String(s || '').trim().toLowerCase();
-
-// Validates a shift and calculates hours/earnings. Returns {error} or values.
-function calcShift(b, rate) {
-  const status = b.status;
-  if (!['Present', 'Absent'].includes(status)) return { error: 'Status must be Present or Absent' };
-  if (!DATE_RE.test(b.in_date || '')) return { error: 'In Date is required' };
-  if (status === 'Absent') return { status, in_date: b.in_date, in_time: '', out_date: '', out_time: '', hours: 0, earnings: 0 };
-  if (!TIME_RE.test(b.in_time || '') || !DATE_RE.test(b.out_date || '') || !TIME_RE.test(b.out_time || ''))
-    return { error: 'In Time, Out Date and Out Time are required for Present' };
-  const diff = ts(b.out_date, b.out_time) - ts(b.in_date, b.in_time);
-  if (!(diff > 0)) return { error: 'Out date/time must be after In date/time' };
-  const hours = r2(diff / 3600000);
-  return { status, in_date: b.in_date, in_time: b.in_time, out_date: b.out_date, out_time: b.out_time, hours, earnings: r2(hours * rate) };
-}
-
-function summarize(shifts) {
-  const present = shifts.filter(s => s.status === 'Present');
-  return {
-    present: present.length,
-    absent: shifts.filter(s => s.status === 'Absent').length,
-    hours: r2(present.reduce((a, s) => a + s.hours, 0)),
-    earnings: r2(shifts.reduce((a, s) => a + s.earnings, 0))
-  };
-}
-
-function setCookie(res, payload) {
-  const token = jwt.sign(payload, SECRET, { expiresIn: '30d' });
-  res.cookie('rms', token, { httpOnly: true, sameSite: 'lax', secure: PROD, maxAge: 30 * 864e5, path: '/' });
-}
-
-const wrap = fn => (req, res) => fn(req, res).catch(e => { console.error(e); res.status(500).json({ error: 'Server error' }); });
-
-// ---- Auth middleware ----
-function auth(req, res, next) {
-  try { req.auth = jwt.verify(req.cookies.rms, SECRET); next(); }
-  catch { res.status(401).json({ error: 'Not logged in' }); }
-}
-function adminOnly(req, res, next) {
-  if (req.auth.role === 'admin' && req.auth.email === ADMIN_EMAIL) return next();
-  res.status(403).json({ error: 'Admin access only' });
-}
-const employeeOnly = wrap(async (req, res, next) => {
-  if (req.auth.role !== 'employee') return res.status(403).json({ error: 'Employee access only' });
-  const [u] = await db.all('SELECT * FROM users WHERE id = ?', [req.auth.uid]);
-  if (!u) return res.status(401).json({ error: 'Account not found' });
-  req.user = fixUser(u);
-  next();
-});
-
-// ---- Public auth routes ----
-app.post('/api/register', wrap(async (req, res) => {
-  const empId = String(req.body.empId || '').trim(), name = String(req.body.name || '').trim();
-  const email = lc(req.body.email), password = String(req.body.password || '');
-  if (!empId || !name || !/^\S+@\S+\.\S+$/.test(email)) return res.status(400).json({ error: 'Employee ID, name and a valid email are required' });
-  if (password.length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters' });
-  if (email === ADMIN_EMAIL) return res.status(403).json({ error: 'This email cannot be registered' });
-  const dup = await db.all('SELECT id FROM users WHERE emp_id = ? OR email = ?', [empId, email]);
-  if (dup.length) return res.status(409).json({ error: 'Employee ID or email already registered' });
-  await db.run('INSERT INTO users (emp_id,name,email,pass_hash,status,rate,created_at) VALUES (?,?,?,?,?,?,?)',
-    [empId, name, email, bcrypt.hashSync(password, 10), 'pending', DEFAULT_RATE, new Date().toISOString()]);
-  res.json({ ok: true, message: 'Registered. Wait for admin approval.' });
-}));
-
-app.post('/api/login', wrap(async (req, res) => {
-  const id = lc(req.body.identifier), password = String(req.body.password || '');
-  if (id === ADMIN_EMAIL) return res.status(403).json({ error: 'Admins must use the Admin Login tab' });
-  const [u] = await db.all('SELECT * FROM users WHERE LOWER(email) = ? OR LOWER(emp_id) = ?', [id, id]);
-  if (!u || !bcrypt.compareSync(password, u.pass_hash)) return res.status(401).json({ error: 'Invalid credentials' });
-  setCookie(res, { role: 'employee', uid: u.id });
-  res.json({ ok: true, role: 'employee' });
-}));
-
-app.post('/api/admin/login', (req, res) => {
-  if (lc(req.body.email) !== ADMIN_EMAIL || String(req.body.password || '') !== ADMIN_PASS) return res.status(401).json({ error: 'Invalid admin credentials' });
-  setCookie(res, { role: 'admin', email: ADMIN_EMAIL });
-  res.json({ ok: true, role: 'admin' });
-});
-
-app.post('/api/logout', (req, res) => { res.clearCookie('rms', { path: '/' }); res.json({ ok: true }); });
-
-// ---- Employee routes (own data only; user id comes from the session, never the request) ----
-const profile = u => ({ role: 'employee', empId: u.emp_id, name: u.name, email: u.email, status: u.status, rate: u.rate });
-
-app.get('/api/me', auth, wrap(async (req, res) => {
-  if (req.auth.role === 'admin') return res.json({ role: 'admin', email: ADMIN_EMAIL });
-  const [u] = await db.all('SELECT * FROM users WHERE id = ?', [req.auth.uid]);
-  if (!u) return res.status(401).json({ error: 'Account not found' });
-  res.json(profile(fixUser(u)));
-}));
-
-app.get('/api/shifts', auth, employeeOnly, wrap(async (req, res) => {
-  const shifts = (await db.all('SELECT * FROM shifts WHERE user_id = ? ORDER BY in_date DESC, id DESC', [req.user.id])).map(fixShift);
-  res.json({ profile: profile(req.user), shifts, summary: summarize(shifts) });
-}));
-
-app.post('/api/shifts', auth, employeeOnly, wrap(async (req, res) => {
-  if (req.user.status !== 'approved') return res.status(403).json({ error: 'Your account is not approved to submit attendance' });
-  const c = calcShift(req.body, req.user.rate);
-  if (c.error) return res.status(400).json({ error: c.error });
-  const dup = await db.all('SELECT id FROM shifts WHERE user_id = ? AND in_date = ?', [req.user.id, c.in_date]);
-  if (dup.length) return res.status(409).json({ error: 'Attendance already submitted for this In Date' });
-  await db.run('INSERT INTO shifts (user_id,in_date,in_time,out_date,out_time,status,hours,rate,earnings,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
-    [req.user.id, c.in_date, c.in_time, c.out_date, c.out_time, c.status, c.hours, req.user.rate, c.earnings, new Date().toISOString()]);
-  res.json({ ok: true });
-}));
-// Employees have no PUT/DELETE shift routes: submitted entries are locked.
-
-// ---- Admin routes ----
-const admin = [auth, adminOnly];
-
-app.get('/api/admin/employees', ...admin, wrap(async (req, res) => {
-  const rows = await db.all(`SELECT u.id,u.emp_id,u.name,u.email,u.status,u.rate,
-    COALESCE(SUM(CASE WHEN s.status='Present' THEN 1 ELSE 0 END),0) AS present,
-    COALESCE(SUM(CASE WHEN s.status='Absent' THEN 1 ELSE 0 END),0) AS absent,
-    COALESCE(SUM(s.hours),0) AS hours, COALESCE(SUM(s.earnings),0) AS earnings
-    FROM users u LEFT JOIN shifts s ON s.user_id = u.id GROUP BY u.id,u.emp_id,u.name,u.email,u.status,u.rate ORDER BY u.created_at DESC`);
-  res.json({ employees: rows.map(r => ({ ...r, rate: Number(r.rate), present: Number(r.present), absent: Number(r.absent), hours: r2(r.hours), earnings: r2(r.earnings) })) });
-}));
-
-app.get('/api/admin/summary', ...admin, wrap(async (req, res) => {
-  const shifts = (await db.all('SELECT status,hours,earnings FROM shifts')).map(fixShift);
-  res.json(summarize(shifts));
-}));
-
-app.post('/api/admin/employees/:id/status', ...admin, wrap(async (req, res) => {
-  const st = req.body.status;
-  if (!['approved', 'disabled', 'pending'].includes(st)) return res.status(400).json({ error: 'Invalid status' });
-  await db.run('UPDATE users SET status = ? WHERE id = ?', [st, req.params.id]);
-  res.json({ ok: true });
-}));
-
-app.post('/api/admin/employees/:id/rate', ...admin, wrap(async (req, res) => {
-  const rate = r2(req.body.rate);
-  if (!(rate >= 0) || rate > 100000) return res.status(400).json({ error: 'Invalid rate' });
-  await db.run('UPDATE users SET rate = ? WHERE id = ?', [rate, req.params.id]);
-  res.json({ ok: true });
-}));
-
-app.post('/api/admin/employees/:id/password', ...admin, wrap(async (req, res) => {
-  const p = String(req.body.password || '');
-  if (p.length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters' });
-  await db.run('UPDATE users SET pass_hash = ? WHERE id = ?', [bcrypt.hashSync(p, 10), req.params.id]);
-  res.json({ ok: true });
-}));
-
-async function queryShifts(q) {
-  const w = [], p = [];
-  if (q.q) { w.push('(LOWER(u.name) LIKE ? OR LOWER(u.emp_id) LIKE ?)'); const k = '%' + lc(q.q) + '%'; p.push(k, k); }
-  if (DATE_RE.test(q.from || '')) { w.push('s.in_date >= ?'); p.push(q.from); }
-  if (DATE_RE.test(q.to || '')) { w.push('s.in_date <= ?'); p.push(q.to); }
-  const rows = (await db.all(
-    `SELECT s.*, u.emp_id, u.name FROM shifts s JOIN users u ON u.id = s.user_id
-     ${w.length ? 'WHERE ' + w.join(' AND ') : ''} ORDER BY s.in_date DESC, s.id DESC`, p)).map(fixShift);
-  return { shifts: rows, totals: { hours: r2(rows.reduce((a, s) => a + s.hours, 0)), earnings: r2(rows.reduce((a, s) => a + s.earnings, 0)) } };
-}
-
-app.get('/api/admin/shifts', ...admin, wrap(async (req, res) => res.json(await queryShifts(req.query))));
-
-app.put('/api/admin/shifts/:id', ...admin, wrap(async (req, res) => {
-  const [s] = await db.all('SELECT * FROM shifts WHERE id = ?', [req.params.id]);
-  if (!s) return res.status(404).json({ error: 'Shift not found' });
-  const rate = req.body.rate !== undefined && req.body.rate !== '' ? r2(req.body.rate) : Number(s.rate);
-  const c = calcShift(req.body, rate);
-  if (c.error) return res.status(400).json({ error: c.error });
-  const dup = await db.all('SELECT id FROM shifts WHERE user_id = ? AND in_date = ? AND id <> ?', [s.user_id, c.in_date, s.id]);
-  if (dup.length) return res.status(409).json({ error: 'That employee already has a shift on this In Date' });
-  await db.run('UPDATE shifts SET in_date=?,in_time=?,out_date=?,out_time=?,status=?,hours=?,rate=?,earnings=? WHERE id=?',
-    [c.in_date, c.in_time, c.out_date, c.out_time, c.status, c.hours, rate, c.earnings, s.id]);
-  res.json({ ok: true });
-}));
-
-app.delete('/api/admin/shifts/:id', ...admin, wrap(async (req, res) => {
-  await db.run('DELETE FROM shifts WHERE id = ?', [req.params.id]);
-  res.json({ ok: true });
-}));
-
-app.get('/api/admin/export.csv', ...admin, wrap(async (req, res) => {
-  const { shifts, totals } = await queryShifts(req.query);
-  const esc = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
-  const line = a => a.map(esc).join(',');
-  const lines = [];
-  if (req.query.type === 'payroll') {
-    const by = {};
-    shifts.forEach(s => { const k = s.emp_id; by[k] = by[k] || { name: s.name, present: 0, absent: 0, hours: 0, earnings: 0 }; const e = by[k]; if (s.status === 'Present') e.present++; else e.absent++; e.hours += s.hours; e.earnings += s.earnings; });
-    lines.push(line(['Employee ID', 'Name', 'Present Days', 'Absent Days', 'Total Hours', 'Total Payable']));
-    Object.entries(by).forEach(([id, e]) => lines.push(line([id, e.name, e.present, e.absent, r2(e.hours).toFixed(2), r2(e.earnings).toFixed(2)])));
-    lines.push(line(['TOTAL', '', '', '', totals.hours.toFixed(2), totals.earnings.toFixed(2)]));
-  } else {
-    lines.push(line(['Employee ID', 'Name', 'In Date', 'In Time', 'Out Date', 'Out Time', 'Status', 'Hours', 'Rate', 'Earnings']));
-    shifts.forEach(s => lines.push(line([s.emp_id, s.name, s.in_date, s.in_time, s.out_date, s.out_time, s.status, s.hours.toFixed(2), s.rate.toFixed(2), s.earnings.toFixed(2)])));
-    lines.push(line(['TOTAL', '', '', '', '', '', '', totals.hours.toFixed(2), '', totals.earnings.toFixed(2)]));
-  }
-  res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="rms-' + (req.query.type === 'payroll' ? 'payroll' : 'detailed') + '.csv"' });
-  res.send('\uFEFF' + lines.join('\r\n'));
-}));
-
-// ---- Static + start ----
 app.use(express.static(path.join(__dirname, 'public')));
-app.get('/sw.js', (req, res) => res.sendFile(path.join(__dirname, 'public', 'sw.js')));
-app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
-app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
-initDb().then(() => {
-  const port = process.env.PORT || 3000;
-  app.listen(port, () => console.log(`RMS Attendance running on ${port} (${isPg ? 'PostgreSQL' : 'SQLite'})`));
-}).catch(e => { console.error('DB init failed', e); process.exit(1); });
+async function initDB() {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS employees (
+      id SERIAL PRIMARY KEY,
+      emp_id VARCHAR(50) UNIQUE NOT NULL,
+      name VARCHAR(120) NOT NULL,
+      email VARCHAR(150) UNIQUE NOT NULL,
+      password_hash TEXT NOT NULL,
+      status VARCHAR(30) DEFAULT 'pending',
+      hourly_rate NUMERIC(10, 2) DEFAULT 0,
+      created_at TIMESTAMP DEFAULT NOW()
+    );
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS shifts (
+      id SERIAL PRIMARY KEY,
+      employee_id INTEGER REFERENCES employees(id) ON DELETE CASCADE,
+      status VARCHAR(20) DEFAULT 'Present',
+      in_date VARCHAR(20),
+      in_time VARCHAR(20),
+      out_date VARCHAR(20),
+      out_time VARCHAR(20),
+      hours NUMERIC(10, 2) DEFAULT 0,
+      rate NUMERIC(10, 2) DEFAULT 0,
+      earnings NUMERIC(10, 2) DEFAULT 0,
+      created_at TIMESTAMP DEFAULT NOW()
+    );
+  `);
+
+  // पुराने स्टेटस को नए स्टेटस में बदलें
+  await pool.query(`UPDATE employees SET status = 'disabled' WHERE LOWER(status) IN ('rejected', 'deactivated')`);
+  await pool.query(`UPDATE employees SET status = LOWER(status)`);
+}
+
+function authMiddleware(req, res, next) {
+  const header = req.headers.authorization || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7) : null;
+  if (!token) return res.status(401).json({ error: 'Unauthorized' });
+  try {
+    req.user = jwt.verify(token, JWT_SECRET);
+    next();
+  } catch {
+    return res.status(401).json({ error: 'Invalid token' });
+  }
+}
+
+function adminOnly(req, res, next) {
+  if (req.user?.role !== 'admin') return res.status(403).json({ error: 'Admin only' });
+  next();
+}
+
+function calcShift(status, inDate, inTime, outDate, outTime, rate) {
+  const r = Number(rate) || 0;
+  if (status === 'Absent') {
+    return { hours: 0, rate: r, earnings: 0 };
+  }
+  const start = new Date(`${inDate}T${inTime}`);
+  const end = new Date(`${outDate}T${outTime}`);
+  let diffMs = end - start;
+  if (isNaN(diffMs)) return { hours: 0, rate: r, earnings: 0 };
+  if (diffMs < 0) diffMs += 24 * 60 * 60 * 1000;
+  const hours = Number((diffMs / (1000 * 60 * 60)).toFixed(2));
+  const earnings = Number((hours * r).toFixed(2));
+  return { hours, rate: r, earnings };
+}
+
+// 1. Admin Login (दोनों रूट सपोर्ट ताकि कभी Not Found न आए)
+const handleAdminLogin = (req, res) => {
+  const email = String(req.body.email || '').trim().toLowerCase();
+  const pin = String(req.body.pin || req.body.password || '').trim();
+  if (!ADMIN_EMAILS.includes(email) || pin !== ADMIN_PIN) {
+    return res.status(401).json({ error: 'Invalid Admin Email or PIN' });
+  }
+  const token = jwt.sign({ role: 'admin', email }, JWT_SECRET, { expiresIn: '30d' });
+  res.json({ token, role: 'admin', email });
+};
+app.post('/api/admin/login', handleAdminLogin);
+
+// 2. Employee Register
+app.post('/api/register', async (req, res) => {
+  try {
+    const emp_id = String(req.body.emp_id || req.body.empId || '').trim();
+    const name = String(req.body.name || req.body.fullName || '').trim();
+    const email = String(req.body.email || '').trim().toLowerCase();
+    const password = String(req.body.password || '').trim();
+
+    if (!emp_id || !name || !email || password.length < 6) {
+      return res.status(400).json({ error: 'Fill all fields (password min 6 chars)' });
+    }
+    if (ADMIN_EMAILS.includes(email)) {
+      return res.status(400).json({ error: 'This email is reserved for Admin' });
+    }
+
+    const hash = await bcrypt.hash(password, 10);
+    await pool.query(
+      `INSERT INTO employees (emp_id, name, email, password_hash, status) VALUES ($1, $2, $3, $4, 'pending')`,
+      [emp_id, name, email, hash]
+    );
+    res.json({ message: 'Registered! Wait for Admin approval.' });
+  } catch (err) {
+    if (err.code === '23505') return res.status(400).json({ error: 'Employee ID or Email already exists' });
+    res.status(500).json({ error: 'Registration failed' });
+  }
+});
+
+// 3. Employee Login
+app.post('/api/login', async (req, res) => {
+  try {
+    const identifier = String(req.body.identifier || req.body.email || req.body.emp_id || '').trim().toLowerCase();
+    const password = String(req.body.password || '').trim();
+
+    if (ADMIN_EMAILS.includes(identifier)) {
+      return res.status(400).json({ error: 'Please use the Admin Login tab' });
+    }
+
+    const { rows } = await pool.query(
+      `SELECT * FROM employees WHERE LOWER(email) = $1 OR LOWER(emp_id) = $1 LIMIT 1`,
+      [identifier]
+    );
+    const emp = rows[0];
+    if (!emp) return res.status(401).json({ error: 'Employee not found' });
+
+    const ok = await bcrypt.compare(password, emp.password_hash);
+    if (!ok) return res.status(401).json({ error: 'Wrong password' });
+
+    if (emp.status === 'pending') return res.status(403).json({ error: 'Account pending Admin approval' });
+    if (emp.status === 'disabled') return res.status(403).json({ error: 'Account is disabled' });
+
+    const token = jwt.sign({ role: 'employee', id: emp.id, emp_id: emp.emp_id }, JWT_SECRET, { expiresIn: '30d' });
+    res.json({
+      token,
+      role: 'employee',
+      employee: { id: emp.id, emp_id: emp.emp_id, name: emp.name, email: emp.email, hourly_rate: Number(emp.hourly_rate) }
+    });
+  } catch {
+    res.status(500).json({ error: 'Login failed' });
+  }
+});
+
+// 4. Current User Info
+app.get('/api/me', authMiddleware, async (req, res) => {
+  if (req.user.role === 'admin') return res.json({ role: 'admin', email: req.user.email });
+  const { rows } = await pool.query(`SELECT id, emp_id, name, email, status, hourly_rate FROM employees WHERE id = $1`, [req.user.id]);
+  if (!rows[0]) return res.status(404).json({ error: 'Not found' });
+  res.json({ role: 'employee', employee: { ...rows[0], hourly_rate: Number(rows[0].hourly_rate) } });
+});
+
+// 5. Employee Shifts (Get & Add)
+app.get('/api/shifts', authMiddleware, async (req, res) => {
+  const { rows } = await pool.query(`SELECT * FROM shifts WHERE employee_id = $1 ORDER BY id DESC`, [req.user.id]);
+  res.json(rows);
+});
+
+app.post('/api/shifts', authMiddleware, async (req, res) => {
+  try {
+    const { rows: empRows } = await pool.query(`SELECT hourly_rate, status FROM employees WHERE id = $1`, [req.user.id]);
+    const emp = empRows[0];
+    if (!emp || emp.status !== 'approved') return res.status(403).json({ error: 'Not approved' });
+
+    const status = req.body.status === 'Absent' ? 'Absent' : 'Present';
+    const in_date = req.body.in_date || req.body.inDate || '';
+    const in_time = status === 'Absent' ? '' : (req.body.in_time || req.body.inTime || '');
+    const out_date = status === 'Absent' ? '' : (req.body.out_date || req.body.outDate || in_date);
+    const out_time = status === 'Absent' ? '' : (req.body.out_time || req.body.outTime || '');
+
+    if (!in_date || (status === 'Present' && (!in_time || !out_time))) {
+      return res.status(400).json({ error: 'Please fill Date and Time' });
+    }
+
+    const { hours, rate, earnings } = calcShift(status, in_date, in_time, out_date, out_time, emp.hourly_rate);
+    const { rows } = await pool.query(
+      `INSERT INTO shifts (employee_id, status, in_date, in_time, out_date, out_time, hours, rate, earnings)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+      [req.user.id, status, in_date, in_time, out_date, out_time, hours, rate, earnings]
+    );
+    res.json(rows[0]);
+  } catch {
+    res.status(500).json({ error: 'Failed to save shift' });
+  }
+});
+
+// 6. Admin Summary & Employees
+app.get('/api/admin/summary', authMiddleware, adminOnly, async (req, res) => {
+  const { rows } = await pool.query(`
+    SELECT
+      COALESCE(SUM(CASE WHEN status = 'Present' THEN 1 ELSE 0 END), 0)::int AS present_days,
+      COALESCE(SUM(CASE WHEN status = 'Absent' THEN 1 ELSE 0 END), 0)::int AS absent_days,
+      COALESCE(SUM(hours), 0)::numeric(10,2) AS total_hours,
+      COALESCE(SUM(earnings), 0)::numeric(10,2) AS total_earnings
+    FROM shifts
+  `);
+  res.json(rows[0]);
+});
+
+app.get('/api/admin/employees', authMiddleware, adminOnly, async (req, res) => {
+  const { rows } = await pool.query(`
+    SELECT e.id, e.emp_id, e.name, e.email, e.status, e.hourly_rate,
+      COALESCE(SUM(CASE WHEN s.status = 'Present' THEN 1 ELSE 0 END), 0)::int AS present_days,
+      COALESCE(SUM(CASE WHEN s.status = 'Absent' THEN 1 ELSE 0 END), 0)::int AS absent_days,
+      COALESCE(SUM(s.hours), 0)::numeric(10,2) AS total_hours,
+      COALESCE(SUM(s.earnings), 0)::numeric(10,2) AS total_earnings
+    FROM employees e
+    LEFT JOIN shifts s ON s.employee_id = e.id
+    GROUP BY e.id
+    ORDER BY e.id DESC
+  `);
+  res.json(rows);
+});
+
+app.patch('/api/admin/employees/:id', authMiddleware, adminOnly, async (req, res) => {
+  const id = req.params.id;
+  if (req.body.status) {
+    await pool.query(`UPDATE employees SET status = $1 WHERE id = $2`, [req.body.status, id]);
+  }
+  if (req.body.hourly_rate !== undefined) {
+    await pool.query(`UPDATE employees SET hourly_rate = $1 WHERE id = $2`, [Number(req.body.hourly_rate) || 0, id]);
+  }
+  if (req.body.new_password) {
+    const hash = await bcrypt.hash(String(req.body.new_password), 10);
+    await pool.query(`UPDATE employees SET password_hash = $1 WHERE id = $2`, [hash, id]);
+  }
+  res.json({ ok: true });
+});
+
+// 7. Admin Shifts Log & Edit/Delete
+app.get('/api/admin/shifts', authMiddleware, adminOnly, async (req, res) => {
+  const { rows } = await pool.query(`
+    SELECT s.*, e.name, e.emp_id
+    FROM shifts s
+    JOIN employees e ON e.id = s.employee_id
+    ORDER BY s.id DESC
+  `);
+  res.json(rows);
+});
+
+app.patch('/api/admin/shifts/:id', authMiddleware, adminOnly, async (req, res) => {
+  const id = req.params.id;
+  const newRate = Number(req.body.rate) || 0;
+  const { rows } = await pool.query(`SELECT * FROM shifts WHERE id = $1`, [id]);
+  if (!rows[0]) return res.status(404).json({ error: 'Shift not found' });
+  const earnings = Number((Number(rows[0].hours) * newRate).toFixed(2));
+  await pool.query(`UPDATE shifts SET rate = $1, earnings = $2 WHERE id = $3`, [newRate, earnings, id]);
+  res.json({ ok: true });
+});
+
+app.delete('/api/admin/shifts/:id', authMiddleware, adminOnly, async (req, res) => {
+  await pool.query(`DELETE FROM shifts WHERE id = $1`, [req.params.id]);
+  res.json({ ok: true });
+});
+
+// 8. CSV Export (Payroll & Detailed)
+app.get('/api/admin/export.csv', authMiddleware, adminOnly, async (req, res) => {
+  const type = req.query.type || 'payroll';
+  res.setHeader('Content-Type', 'text/csv');
+  if (type === 'detailed') {
+    const { rows } = await pool.query(`
+      SELECT e.emp_id, e.name, s.status, s.in_date, s.in_time, s.out_date, s.out_time, s.hours, s.rate, s.earnings
+      FROM shifts s JOIN employees e ON e.id = s.employee_id ORDER BY s.id DESC
+    `);
+    const lines = ['Employee ID,Name,Status,In Date,In Time,Out Date,Out Time,Hours,Rate,Earnings'];
+    rows.forEach(r => lines.push(`${r.emp_id},"${r.name}",${r.status},${r.in_date},${r.in_time},${r.out_date},${r.out_time},${r.hours},${r.rate},${r.earnings}`));
+    return res.send(lines.join('\n'));
+  }
+  const { rows } = await pool.query(`
+    SELECT e.emp_id, e.name, e.hourly_rate,
+      COALESCE(SUM(CASE WHEN s.status = 'Present' THEN 1 ELSE 0 END), 0) AS present_days,
+      COALESCE(SUM(CASE WHEN s.status = 'Absent' THEN 1 ELSE 0 END), 0) AS absent_days,
+      COALESCE(SUM(s.hours), 0) AS total_hours,
+      COALESCE(SUM(s.earnings), 0) AS total_earnings
+    FROM employees e LEFT JOIN shifts s ON s.employee_id = e.id
+    GROUP BY e.id ORDER BY e.emp_id ASC
+  `);
+  const lines = ['Employee ID,Name,Hourly Rate,Present Days,Absent Days,Total Hours,Total Earnings'];
+  rows.forEach(r => lines.push(`${r.emp_id},"${r.name}",${r.hourly_rate},${r.present_days},${r.absent_days},${r.total_hours},${r.total_earnings}`));
+  res.send(lines.join('\n'));
+});
+
+app.get('*', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+});
+
+initDB()
+  .then(() => {
+    app.listen(PORT, () => console.log(`RMS Attendance running on ${PORT}`));
+  })
+  .catch((err) => {
+    console.error('DB Init Error:', err);
+    process.exit(1);
+  });
