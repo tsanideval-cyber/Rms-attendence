@@ -36,6 +36,37 @@ window.switchAuthTab = function(targetId, btn) {
   });
 };
 
+// Mobile number ko backend ke email format ke saath jodne aur wapas saaf dikhane ke helpers
+const toBackendContact = (val) => {
+  const clean = String(val || '').trim();
+  return /^\d{10}$/.test(clean) ? `${clean}@rms.local` : clean;
+};
+const formatContact = (val) => String(val || '').replace(/@rms\.local$/i, '');
+
+// Name ke saath Aadhaar aur Bank details ko bina server.js badle store aur parse karne ke helpers
+function packWorkerDetails(name, aadhaar, bank, acc, ifsc) {
+  return `${name} || AADHAAR:${aadhaar} | BANK:${bank} | ACC:${acc} | IFSC:${ifsc}`;
+}
+
+function parseWorkerDetails(rawName) {
+  const str = String(rawName || '');
+  if (!str.includes(' || ')) {
+    return { name: str, aadhaar: '', bank: '', acc: '', ifsc: '' };
+  }
+  const [name, meta] = str.split(' || ');
+  const get = (key) => {
+    const m = meta.match(new RegExp(`${key}:([^|]+)`));
+    return m ? m[1].trim() : '';
+  };
+  return {
+    name: name.trim(),
+    aadhaar: get('AADHAAR'),
+    bank: get('BANK'),
+    acc: get('ACC'),
+    ifsc: get('IFSC')
+  };
+}
+
 async function loadApp() {
   try {
     const me = await apiFetch('/api/me');
@@ -102,15 +133,19 @@ async function renderAdmin() {
   $('adm-earnings').textContent = `₹${Number(totals.earnings).toFixed(2)}`;
 
   $('admin-employees').innerHTML = employees.length
-    ? employees.map((e) => `
+    ? employees.map((e) => {
+        const info = parseWorkerDetails(e.name);
+        return `
       <div style="border-bottom:1px solid #e5e7eb;padding:12px 0;">
         <div style="display:flex;justify-content:space-between;align-items:center;">
-          <strong>${e.name} <span style="font-size:11px;background:#e5e7eb;padding:2px 6px;border-radius:4px;">${e.emp_id}</span></strong>
+          <strong>${info.name} <span style="font-size:11px;background:#e5e7eb;padding:2px 6px;border-radius:4px;">${e.emp_id}</span></strong>
           <span style="font-size:12px;color:#2563eb;font-weight:600;">${e.status}</span>
         </div>
-        <div style="font-size:12px;color:#6b7280;">${e.email}</div>
-        <div style="font-size:12px;color:#374151;margin:4px 0;">
-          Hourly Rate: ₹${Number(e.rate).toFixed(2)}
+        <div style="font-size:12px;color:#4b5563;margin-top:3px;">Mobile: <strong>${formatContact(e.email)}</strong></div>
+        ${info.aadhaar ? `<div style="font-size:12px;color:#4b5563;">Aadhaar: <strong>${info.aadhaar}</strong></div>` : ''}
+        ${info.bank ? `<div style="font-size:12px;color:#4b5563;">Bank: <strong>${info.bank}</strong> · A/c: <strong>${info.acc}</strong> · IFSC: <strong>${info.ifsc}</strong></div>` : ''}
+        <div style="font-size:12px;color:#111827;margin:5px 0;">
+          Hourly Rate: <strong>₹${Number(e.rate).toFixed(2)}</strong>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
           ${e.status !== 'Approved' ? `<button class="btn-sm" onclick="adminEmpAction(${e.id}, 'Approved')">Approve</button>` : ''}
@@ -118,14 +153,17 @@ async function renderAdmin() {
           <button class="btn-sm" onclick="adminEmpRate(${e.id}, ${e.rate})">Set Rate</button>
           <button class="btn-sm" onclick="adminEmpPass(${e.id})">Reset Password</button>
         </div>
-      </div>`).join('')
+      </div>`;
+      }).join('')
     : '<p style="color:#6b7280;font-size:13px;">No employees registered yet.</p>';
 
   $('admin-shifts').innerHTML = shifts.length
-    ? shifts.map((s) => `
+    ? shifts.map((s) => {
+        const info = parseWorkerDetails(s.name);
+        return `
       <div style="border-bottom:1px solid #e5e7eb;padding:12px 0;">
         <div style="display:flex;justify-content:space-between;font-weight:600;">
-          <span>${s.name} (${s.emp_id})</span>
+          <span>${info.name} (${s.emp_id})</span>
           <span>${s.status === 'Absent' ? 'Absent' : '₹' + Number(s.earnings).toFixed(2)}</span>
         </div>
         <div style="font-size:12px;color:#4b5563;margin:4px 0;">
@@ -134,7 +172,8 @@ async function renderAdmin() {
         <div style="display:flex;gap:6px;margin-top:6px;">
           <button class="btn-sm" onclick="deleteShift(${s.id})">Delete</button>
         </div>
-      </div>`).join('')
+      </div>`;
+      }).join('')
     : '<p style="color:#6b7280;font-size:13px;">No attendance entries yet.</p>';
 }
 
@@ -216,7 +255,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  // Employee Login (Second Tab)
+  // Employee Login (Second Tab - Employee ID ya 10-digit Mobile Number dono chalenge)
   $('form-emp-login').addEventListener('submit', async (e) => {
     e.preventDefault();
     const [idEl, passEl] = e.target.querySelectorAll('input');
@@ -224,7 +263,7 @@ document.addEventListener('DOMContentLoaded', () => {
       await apiFetch('/api/login', {
         method: 'POST',
         body: JSON.stringify({
-          identifier: idEl.value.trim(),
+          identifier: toBackendContact(idEl.value),
           password: passEl.value.trim()
         })
       });
@@ -235,18 +274,43 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  // Employee Register (Third Tab)
+  // Employee Register (Third Tab - Mobile, Aadhaar, Bank Name, Account Number, IFSC ke saath)
   $('form-emp-reg').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const [empEl, nameEl, emailEl, passEl] = e.target.querySelectorAll('input');
+    const empId = $('reg-emp-id').value.trim();
+    const rawName = $('reg-name').value.trim();
+    const mobile = $('reg-mobile').value.trim();
+    const aadhaar = $('reg-aadhaar').value.trim();
+    const bank = $('reg-bank').value.trim();
+    const acc = $('reg-acc').value.trim();
+    const ifsc = $('reg-ifsc').value.trim().toUpperCase();
+    const password = $('reg-pass').value.trim();
+
+    if (!/^\d{10}$/.test(mobile)) {
+      showToast('Please enter a valid 10-digit mobile number', true);
+      return;
+    }
+    if (!/^\d{12}$/.test(aadhaar)) {
+      showToast('Please enter a valid 12-digit Aadhaar number', true);
+      return;
+    }
+    if (!bank) {
+      showToast('Please select a Bank Name', true);
+      return;
+    }
+    if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc)) {
+      showToast('Please enter a valid 11-character IFSC Code (e.g. SBIN0001234)', true);
+      return;
+    }
+
     try {
       const data = await apiFetch('/api/register', {
         method: 'POST',
         body: JSON.stringify({
-          empId: empEl.value.trim(),
-          name: nameEl.value.trim(),
-          email: emailEl.value.trim(),
-          password: passEl.value.trim()
+          empId,
+          name: packWorkerDetails(rawName, aadhaar, bank, acc, ifsc),
+          email: toBackendContact(mobile),
+          password
         })
       });
       showToast(data.message || 'Registered! Wait for admin approval.');
