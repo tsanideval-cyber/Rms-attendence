@@ -182,8 +182,8 @@ function issueAuth(res, payload) {
   return token;
 }
 
-const wrap = fn => (req, res) =>
-  fn(req, res).catch(e => {
+const wrap = fn => (req, res, next) =>
+  fn(req, res, next).catch(e => {
     console.error('API Error:', e);
     res.status(500).json({ error: e.message || 'Server error' });
   });
