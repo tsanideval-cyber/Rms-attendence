@@ -18,9 +18,9 @@
   <main class="container">
     <section id="auth-section" class="card auth-card">
       <div class="tabs">
-        <button type="button" class="tab-btn active" data-target="form-emp-login">Employee Login</button>
-        <button type="button" class="tab-btn" data-target="form-emp-reg">Employee Register</button>
-        <button type="button" class="tab-btn" data-target="form-admin-login">Admin Login</button>
+        <button type="button" id="btn-tab-emp-login" class="tab-btn active" onclick="switchAuthTab('form-emp-login', this)">Employee Login</button>
+        <button type="button" id="btn-tab-emp-reg" class="tab-btn" onclick="switchAuthTab('form-emp-reg', this)">Employee Register</button>
+        <button type="button" id="btn-tab-admin-login" class="tab-btn" onclick="switchAuthTab('form-admin-login', this)">Admin Login</button>
       </div>
 
       <!-- Tab 1: Employee Login -->
@@ -119,6 +119,15 @@
     </section>
   </main>
 
+  <script>
+    function switchAuthTab(targetId, btn) {
+      document.querySelectorAll('.tab-btn').forEach(function(b) { b.classList.remove('active'); });
+      btn.classList.add('active');
+      document.querySelectorAll('.tab-panel').forEach(function(p) {
+        p.style.display = (p.id === targetId) ? 'block' : 'none';
+      });
+    }
+  </script>
   <script src="/app.js"></script>
 </body>
 </html>
