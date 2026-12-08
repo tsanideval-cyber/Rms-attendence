@@ -1,5 +1,12 @@
 const $ = (id) => document.getElementById(id);
 
+// Purane Service Worker cache ko hatane ke liye (taaki auto-refresh na ho)
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.getRegistrations().then((regs) => {
+    regs.forEach((r) => r.unregister());
+  }).catch(() => {});
+}
+
 function showToast(msg, isError = false) {
   let toast = document.querySelector('.toast');
   if (!toast) {
@@ -19,12 +26,17 @@ async function apiFetch(url, opts = {}) {
   const res = await fetch(url, {
     ...opts,
     headers,
-    credentials: 'include'
+    credentials: 'include',
+    cache: 'no-store'
   });
   const text = await res.text();
   let data = {};
   try { data = JSON.parse(text); } catch { data = { error: text }; }
-  if (!res.ok) throw new Error(data.error || 'Request failed');
+  if (!res.ok) {
+    const err = new Error(data.error || 'Request failed');
+    err.status = res.status;
+    throw err;
+  }
   return data;
 }
 
@@ -36,14 +48,12 @@ window.switchAuthTab = function(targetId, btn) {
   });
 };
 
-// Mobile number ko backend ke email format ke saath jodne aur wapas saaf dikhane ke helpers
 const toBackendContact = (val) => {
   const clean = String(val || '').trim();
   return /^\d{10}$/.test(clean) ? `${clean}@rms.local` : clean;
 };
 const formatContact = (val) => String(val || '').replace(/@rms\.local$/i, '');
 
-// Name ke saath Aadhaar aur Bank details ko bina server.js badle store aur parse karne ke helpers
 function packWorkerDetails(name, aadhaar, bank, acc, ifsc) {
   return `${name} || AADHAAR:${aadhaar} | BANK:${bank} | ACC:${acc} | IFSC:${ifsc}`;
 }
@@ -67,26 +77,48 @@ function parseWorkerDetails(rawName) {
   };
 }
 
-async function loadApp() {
-  try {
-    const me = await apiFetch('/api/me');
-    $('auth-section').style.display = 'none';
-    $('logout-btn').style.display = 'inline-block';
+function showDashboardView(role) {
+  $('auth-section').style.display = 'none';
+  $('logout-btn').style.display = 'inline-block';
+  if (role === 'admin') {
+    $('employee-dashboard').style.display = 'none';
+    $('admin-dashboard').style.display = 'block';
+  } else {
+    $('admin-dashboard').style.display = 'none';
+    $('employee-dashboard').style.display = 'block';
+  }
+}
 
-    if (me.role === 'admin') {
-      $('employee-dashboard').style.display = 'none';
-      $('admin-dashboard').style.display = 'block';
+function showLoginView() {
+  $('auth-section').style.display = 'block';
+  $('logout-btn').style.display = 'none';
+  $('employee-dashboard').style.display = 'none';
+  $('admin-dashboard').style.display = 'none';
+}
+
+async function loadApp(forcedRole = null) {
+  try {
+    let role = forcedRole;
+    if (!role) {
+      const me = await apiFetch('/api/me');
+      role = me.role;
+    }
+    showDashboardView(role);
+
+    if (role === 'admin') {
       await renderAdmin();
     } else {
-      $('admin-dashboard').style.display = 'none';
-      $('employee-dashboard').style.display = 'block';
       await renderEmployee();
     }
-  } catch {
-    $('auth-section').style.display = 'block';
-    $('logout-btn').style.display = 'none';
-    $('employee-dashboard').style.display = 'none';
-    $('admin-dashboard').style.display = 'none';
+  } catch (err) {
+    if (err && err.status === 401 && !forcedRole) {
+      showLoginView();
+    } else if (forcedRole) {
+      showDashboardView(forcedRole);
+      showToast(err.message || 'Data loading issue', true);
+    } else {
+      showLoginView();
+    }
   }
 }
 
@@ -233,15 +265,16 @@ window.deleteShift = async (id) => {
 document.addEventListener('DOMContentLoaded', () => {
   $('logout-btn').onclick = async () => {
     await apiFetch('/api/logout', { method: 'POST' }).catch(() => {});
-    location.reload();
+    showLoginView();
+    showToast('Logged Out');
   };
 
-  // Admin Login (First Tab)
+  // Admin Login
   $('form-admin-login').addEventListener('submit', async (e) => {
     e.preventDefault();
     const [emailEl, pinEl] = e.target.querySelectorAll('input');
     try {
-      await apiFetch('/api/login', {
+      const res = await apiFetch('/api/login', {
         method: 'POST',
         body: JSON.stringify({
           identifier: emailEl.value.trim(),
@@ -249,18 +282,18 @@ document.addEventListener('DOMContentLoaded', () => {
         })
       });
       showToast('Admin Logged In!');
-      await loadApp();
+      await loadApp(res.role || 'admin');
     } catch (err) {
       showToast(err.message, true);
     }
   });
 
-  // Employee Login (Second Tab - Employee ID ya 10-digit Mobile Number dono chalenge)
+  // Employee Login
   $('form-emp-login').addEventListener('submit', async (e) => {
     e.preventDefault();
     const [idEl, passEl] = e.target.querySelectorAll('input');
     try {
-      await apiFetch('/api/login', {
+      const res = await apiFetch('/api/login', {
         method: 'POST',
         body: JSON.stringify({
           identifier: toBackendContact(idEl.value),
@@ -268,13 +301,13 @@ document.addEventListener('DOMContentLoaded', () => {
         })
       });
       showToast('Logged In!');
-      await loadApp();
+      await loadApp(res.role || 'employee');
     } catch (err) {
       showToast(err.message, true);
     }
   });
 
-  // Employee Register (Third Tab - Mobile, Aadhaar, Bank Name, Account Number, IFSC ke saath)
+  // Employee Register
   $('form-emp-reg').addEventListener('submit', async (e) => {
     e.preventDefault();
     const empId = $('reg-emp-id').value.trim();
