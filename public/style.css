@@ -48,10 +48,11 @@ body {
 .tabs { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; background: #f3f4f6; padding: 4px; border-radius: 10px; margin-bottom: 16px; }
 .tab-btn { border: none; background: transparent; padding: 9px 6px; border-radius: 8px; font-size: 12px; font-weight: 700; color: #4b5563; cursor: pointer; }
 .tab-btn.active { background: #2563eb; color: #ffffff; }
+.tab-panel { width: 100%; }
 label { display: block; font-size: 12px; font-weight: 600; color: #374151; margin: 10px 0 5px; }
-input, select { width: 100%; padding: 10px 12px; border: 1px solid #d1d5db; border-radius: 9px; font-size: 14px; background: #f9fafb; }
+input, select { display: block; width: 100%; padding: 11px 12px; border: 1px solid #d1d5db; border-radius: 9px; font-size: 14px; background: #f9fafb; color: #111827; }
 input[readonly] { background: #e5e7eb; color: #374151; }
-.btn-primary { width: 100%; margin-top: 14px; padding: 11px; background: #2563eb; color: #ffffff; border: none; border-radius: 9px; font-size: 14px; font-weight: 700; cursor: pointer; }
+.btn-primary { display: block; width: 100%; margin-top: 14px; padding: 12px; background: #2563eb; color: #ffffff; border: none; border-radius: 9px; font-size: 14px; font-weight: 700; cursor: pointer; }
 .btn-outline { background: #ffffff; border: 1px solid #d1d5db; padding: 6px 12px; border-radius: 8px; font-size: 12px; font-weight: 700; cursor: pointer; }
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
 .stat-card { margin-bottom: 0; padding: 14px; }
