@@ -18,13 +18,22 @@
   <main class="container">
     <section id="auth-section" class="card auth-card">
       <div class="tabs">
-        <button type="button" id="btn-tab-emp-login" class="tab-btn active" onclick="switchAuthTab('form-emp-login', this)">Employee Login</button>
+        <button type="button" id="btn-tab-admin-login" class="tab-btn active" onclick="switchAuthTab('form-admin-login', this)">Admin Login</button>
+        <button type="button" id="btn-tab-emp-login" class="tab-btn" onclick="switchAuthTab('form-emp-login', this)">Employee Login</button>
         <button type="button" id="btn-tab-emp-reg" class="tab-btn" onclick="switchAuthTab('form-emp-reg', this)">Employee Register</button>
-        <button type="button" id="btn-tab-admin-login" class="tab-btn" onclick="switchAuthTab('form-admin-login', this)">Admin Login</button>
       </div>
 
-      <!-- Tab 1: Employee Login -->
-      <form id="form-emp-login" class="tab-panel" style="display:block;">
+      <!-- Tab 1 (First): Admin Login -->
+      <form id="form-admin-login" class="tab-panel" style="display:block;">
+        <label>Admin Email</label>
+        <input type="email" value="tsanideval@gmail.com" required />
+        <label>6-digit PIN</label>
+        <input type="password" maxlength="6" required placeholder="••••••" />
+        <button type="submit" class="btn-primary">Login</button>
+      </form>
+
+      <!-- Tab 2: Employee Login -->
+      <form id="form-emp-login" class="tab-panel" style="display:none;">
         <label>Employee ID or Email</label>
         <input type="text" required placeholder="E1 or email@example.com" />
         <label>Password</label>
@@ -32,7 +41,7 @@
         <button type="submit" class="btn-primary">Login</button>
       </form>
 
-      <!-- Tab 2: Employee Register -->
+      <!-- Tab 3: Employee Register -->
       <form id="form-emp-reg" class="tab-panel" style="display:none;">
         <label>Employee ID</label>
         <input type="text" required placeholder="E1" />
@@ -43,15 +52,6 @@
         <label>Password (min 6 characters)</label>
         <input type="password" minlength="6" required placeholder="••••••" />
         <button type="submit" class="btn-primary">Register</button>
-      </form>
-
-      <!-- Tab 3: Admin Login -->
-      <form id="form-admin-login" class="tab-panel" style="display:none;">
-        <label>Admin Email</label>
-        <input type="email" value="tsanideval@gmail.com" required />
-        <label>6-digit PIN</label>
-        <input type="password" maxlength="6" required placeholder="••••••" />
-        <button type="submit" class="btn-primary">Login</button>
       </form>
     </section>
 
