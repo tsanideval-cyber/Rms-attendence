@@ -34,8 +34,8 @@
 
       <!-- Tab 2: Employee Login -->
       <form id="form-emp-login" class="tab-panel" style="display:none;">
-        <label>Employee ID or Email</label>
-        <input type="text" required placeholder="E1 or email@example.com" />
+        <label>Employee ID or Mobile Number</label>
+        <input type="text" required placeholder="E1 or 9876543210" />
         <label>Password</label>
         <input type="password" required placeholder="••••••" />
         <button type="submit" class="btn-primary">Login</button>
@@ -44,13 +44,101 @@
       <!-- Tab 3: Employee Register -->
       <form id="form-emp-reg" class="tab-panel" style="display:none;">
         <label>Employee ID</label>
-        <input type="text" required placeholder="E1" />
+        <input type="text" id="reg-emp-id" required placeholder="E1" />
+
         <label>Full Name</label>
-        <input type="text" required placeholder="Enter full name" />
-        <label>Email</label>
-        <input type="email" required placeholder="name@example.com" />
+        <input type="text" id="reg-name" required placeholder="Enter full name" />
+
+        <label>Mobile Number</label>
+        <input type="tel" id="reg-mobile" pattern="[0-9]{10}" maxlength="10" required placeholder="10-digit mobile number" />
+
+        <label>Aadhaar Number</label>
+        <input type="tel" id="reg-aadhaar" pattern="[0-9]{12}" maxlength="12" required placeholder="12-digit Aadhaar number" />
+
+        <label>Select Bank Name</label>
+        <select id="reg-bank" required>
+          <option value="">-- Select Bank --</option>
+          <optgroup label="Public Sector Banks (सरकारी बैंक)">
+            <option value="State Bank of India (SBI)">State Bank of India (SBI)</option>
+            <option value="Punjab National Bank (PNB)">Punjab National Bank (PNB)</option>
+            <option value="Bank of Baroda (BOB)">Bank of Baroda (BOB)</option>
+            <option value="Canara Bank">Canara Bank</option>
+            <option value="Union Bank of India">Union Bank of India</option>
+            <option value="Bank of India (BOI)">Bank of India (BOI)</option>
+            <option value="Indian Bank">Indian Bank</option>
+            <option value="Central Bank of India">Central Bank of India</option>
+            <option value="Indian Overseas Bank (IOB)">Indian Overseas Bank (IOB)</option>
+            <option value="UCO Bank">UCO Bank</option>
+            <option value="Bank of Maharashtra">Bank of Maharashtra</option>
+            <option value="Punjab & Sind Bank">Punjab & Sind Bank</option>
+          </optgroup>
+          <optgroup label="Private Sector Banks (प्राइवेट बैंक)">
+            <option value="HDFC Bank">HDFC Bank</option>
+            <option value="ICICI Bank">ICICI Bank</option>
+            <option value="Axis Bank">Axis Bank</option>
+            <option value="Kotak Mahindra Bank">Kotak Mahindra Bank</option>
+            <option value="IndusInd Bank">IndusInd Bank</option>
+            <option value="YES Bank">YES Bank</option>
+            <option value="IDFC FIRST Bank">IDFC FIRST Bank</option>
+            <option value="Federal Bank">Federal Bank</option>
+            <option value="Bandhan Bank">Bandhan Bank</option>
+            <option value="RBL Bank">RBL Bank</option>
+            <option value="South Indian Bank">South Indian Bank</option>
+            <option value="Karur Vysya Bank">Karur Vysya Bank</option>
+            <option value="Karnataka Bank">Karnataka Bank</option>
+            <option value="City Union Bank">City Union Bank</option>
+            <option value="DCB Bank">DCB Bank</option>
+            <option value="CSB Bank">CSB Bank</option>
+            <option value="Tamilnad Mercantile Bank">Tamilnad Mercantile Bank</option>
+            <option value="Jammu & Kashmir Bank">Jammu & Kashmir Bank</option>
+            <option value="Dhanlaxmi Bank">Dhanlaxmi Bank</option>
+            <option value="Nainital Bank">Nainital Bank</option>
+          </optgroup>
+          <optgroup label="Payments & Small Finance Banks">
+            <option value="India Post Payments Bank (IPPB)">India Post Payments Bank (IPPB)</option>
+            <option value="Airtel Payments Bank">Airtel Payments Bank</option>
+            <option value="Fino Payments Bank">Fino Payments Bank</option>
+            <option value="Jio Payments Bank">Jio Payments Bank</option>
+            <option value="AU Small Finance Bank">AU Small Finance Bank</option>
+            <option value="Equitas Small Finance Bank">Equitas Small Finance Bank</option>
+            <option value="Ujjivan Small Finance Bank">Ujjivan Small Finance Bank</option>
+            <option value="Jana Small Finance Bank">Jana Small Finance Bank</option>
+            <option value="Utkarsh Small Finance Bank">Utkarsh Small Finance Bank</option>
+            <option value="ESAF Small Finance Bank">ESAF Small Finance Bank</option>
+            <option value="Suryoday Small Finance Bank">Suryoday Small Finance Bank</option>
+            <option value="North East Small Finance Bank">North East Small Finance Bank</option>
+          </optgroup>
+          <optgroup label="Regional Rural & Co-operative Banks (ग्रामीण व सहकारी बैंक)">
+            <option value="Jharkhand Rajya Gramin Bank (JRGB)">Jharkhand Rajya Gramin Bank (JRGB)</option>
+            <option value="Bank of Maharashtra Gramin / Maharashtra Gramin Bank">Maharashtra Gramin Bank</option>
+            <option value="Vidharbha Konkan Gramin Bank">Vidharbha Konkan Gramin Bank</option>
+            <option value="Dakshin Bihar Gramin Bank">Dakshin Bihar Gramin Bank</option>
+            <option value="Uttar Bihar Gramin Bank">Uttar Bihar Gramin Bank</option>
+            <option value="Baroda UP Bank">Baroda UP Bank</option>
+            <option value="Aryavart Bank">Aryavart Bank</option>
+            <option value="Prathama UP Gramin Bank">Prathama UP Gramin Bank</option>
+            <option value="Bangiya Gramin Vikash Bank">Bangiya Gramin Vikash Bank</option>
+            <option value="Paschim Banga Gramin Bank">Paschim Banga Gramin Bank</option>
+            <option value="Madhya Pradesh Gramin Bank">Madhya Pradesh Gramin Bank</option>
+            <option value="Chhattisgarh Rajya Gramin Bank">Chhattisgarh Rajya Gramin Bank</option>
+            <option value="Odisha Gramya Bank">Odisha Gramya Bank</option>
+            <option value="Karnataka Gramin Bank">Karnataka Gramin Bank</option>
+            <option value="Saraswat Co-operative Bank">Saraswat Co-operative Bank</option>
+            <option value="Cosmos Co-operative Bank">Cosmos Co-operative Bank</option>
+            <option value="District Central Co-operative Bank (DCCB)">District Central Co-operative Bank (DCCB)</option>
+            <option value="Other Bank">Other Bank (अन्य बैंक)</option>
+          </optgroup>
+        </select>
+
+        <label>Bank Account Number</label>
+        <input type="text" id="reg-acc" inputmode="numeric" required placeholder="Enter bank account number" />
+
+        <label>IFSC Code</label>
+        <input type="text" id="reg-ifsc" maxlength="11" style="text-transform:uppercase;" required placeholder="e.g. SBIN0001234" />
+
         <label>Password (min 6 characters)</label>
-        <input type="password" minlength="6" required placeholder="••••••" />
+        <input type="password" id="reg-pass" minlength="6" required placeholder="••••••" />
+
         <button type="submit" class="btn-primary">Register</button>
       </form>
     </section>
