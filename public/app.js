@@ -6,6 +6,17 @@ if ('serviceWorker' in navigator) {
   }).catch(() => {});
 }
 
+let authToken = localStorage.getItem('rms_auth_token') || '';
+
+function setAuthToken(t) {
+  authToken = t || '';
+  if (authToken) {
+    localStorage.setItem('rms_auth_token', authToken);
+  } else {
+    localStorage.removeItem('rms_auth_token');
+  }
+}
+
 function showToast(msg, isError = false) {
   let toast = document.querySelector('.toast');
   if (!toast) {
@@ -17,11 +28,14 @@ function showToast(msg, isError = false) {
   toast.style.background = isError ? '#dc2626' : '#111827';
   toast.classList.add('show');
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => toast.classList.remove('show'), 2800);
+  toast._t = setTimeout(() => toast.classList.remove('show'), 3200);
 }
 
 async function apiFetch(url, opts = {}) {
   const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
+  if (authToken) {
+    headers.Authorization = `Bearer ${authToken}`;
+  }
   const res = await fetch(url, {
     ...opts,
     headers,
@@ -47,7 +61,6 @@ window.switchAuthTab = function(targetId, btn) {
   });
 };
 
-// Active Check-in Storage (In Date submit hone ke baad hi Out Date khulega)
 let currentEmpKey = 'default';
 const getCheckinStorageKey = () => `rms_active_checkin_${currentEmpKey}`;
 
@@ -67,7 +80,6 @@ function clearCheckin() {
   localStorage.removeItem(getCheckinStorageKey());
 }
 
-// Real-Time Date aur Time Auto-Fill System
 let liveClockInterval = null;
 const userEditedFields = new Set();
 
@@ -95,7 +107,6 @@ function applyAttendanceWorkflowUI() {
   $('present-fields').style.display = 'block';
 
   if (!activeIn) {
-    // Step 1: Pehle In Date & In Time submit karna zaroori hai, Out Date locked rahega
     $('checkin-banner').style.display = 'none';
     $('cancel-checkin-btn').style.display = 'none';
     $('in-date').disabled = false;
@@ -106,7 +117,6 @@ function applyAttendanceWorkflowUI() {
     $('out-lock-tag').textContent = '(Locked — Submit In Date first)';
     $('shift-submit-btn').textContent = 'Submit In Date & Time';
   } else {
-    // Step 2: In Date submit ho chuka hai, ab Out Date & Out Time khul gaya hai
     $('checkin-banner').style.display = 'block';
     $('checkin-banner').textContent = `Checked In: ${activeIn.in_date} at ${activeIn.in_time} — Now submit Out Date & Time`;
     $('cancel-checkin-btn').style.display = 'block';
@@ -210,7 +220,8 @@ async function loadApp(forcedRole = null) {
       await renderEmployee();
     }
   } catch (err) {
-    if (err && err.status === 401 && !forcedRole) {
+    if (err && err.status === 401) {
+      setAuthToken('');
       showLoginView();
     } else if (forcedRole) {
       showDashboardView(forcedRole);
@@ -233,7 +244,7 @@ async function renderEmployee() {
   $('emp-absent').textContent = summary.absent;
   $('emp-hours').textContent = Number(summary.hours).toFixed(2);
   $('emp-earnings').textContent = `₹${Number(summary.earnings).toFixed(2)}`;
-  $('emp-rate').value = Number(profile.rate || 0).toFixed(2);
+  $('emp-rate').value = Number(profile.rate || 58.33).toFixed(2);
 
   $('shift-history').innerHTML = shifts.length
     ? shifts.map((s) => `
@@ -376,6 +387,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   $('logout-btn').onclick = async () => {
     await apiFetch('/api/logout', { method: 'POST' }).catch(() => {});
+    setAuthToken('');
     showLoginView();
     showToast('Logged Out');
   };
@@ -391,6 +403,7 @@ document.addEventListener('DOMContentLoaded', () => {
           password: pinEl.value.trim()
         })
       });
+      if (res.token) setAuthToken(res.token);
       showToast('Admin Logged In!');
       await loadApp(res.role || 'admin');
     } catch (err) {
@@ -410,6 +423,7 @@ document.addEventListener('DOMContentLoaded', () => {
           password: passEl.value.trim()
         })
       });
+      if (res.token) setAuthToken(res.token);
       showToast('Logged In!');
       await loadApp(res.role || 'employee');
     } catch (err) {
@@ -478,7 +492,6 @@ document.addEventListener('DOMContentLoaded', () => {
     e.preventDefault();
     const statusVal = $('shift-status').value;
 
-    // Case 1: Absent
     if (statusVal === 'Absent') {
       try {
         await apiFetch('/api/shifts', {
@@ -501,7 +514,6 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
-    // Case 2: Present -> Step 1 (In Date & In Time submit karna zaroori hai)
     const activeIn = getSavedCheckin();
     if (!activeIn) {
       const inDate = $('in-date').value;
@@ -519,7 +531,6 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
-    // Case 3: Present -> Step 2 (Out Date & Out Time ke saath poori attendance submit karna)
     try {
       await apiFetch('/api/shifts', {
         method: 'POST',
@@ -541,8 +552,22 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  $('btn-payroll-csv').onclick = () => { window.location.href = '/api/admin/export.csv'; };
-  $('btn-detailed-csv').onclick = () => { window.location.href = '/api/admin/export.csv'; };
+  $('btn-payroll-csv').onclick = async () => {
+    try {
+      const res = await fetch('/api/admin/export.csv', {
+        headers: authToken ? { Authorization: `Bearer ${authToken}` } : {},
+        credentials: 'include'
+      });
+      const csv = await res.text();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+      a.download = 'rms-payroll.csv';
+      a.click();
+    } catch {
+      showToast('CSV export failed', true);
+    }
+  };
+  $('btn-detailed-csv').onclick = () => $('btn-payroll-csv').click();
 
   loadApp();
 });
