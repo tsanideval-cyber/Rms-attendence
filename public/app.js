@@ -1,6 +1,5 @@
 const $ = (id) => document.getElementById(id);
 
-// Purane Service Worker cache ko hatane ke liye
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.getRegistrations().then((regs) => {
     regs.forEach((r) => r.unregister());
@@ -48,6 +47,26 @@ window.switchAuthTab = function(targetId, btn) {
   });
 };
 
+// Active Check-in Storage (In Date submit hone ke baad hi Out Date khulega)
+let currentEmpKey = 'default';
+const getCheckinStorageKey = () => `rms_active_checkin_${currentEmpKey}`;
+
+function getSavedCheckin() {
+  try {
+    return JSON.parse(localStorage.getItem(getCheckinStorageKey()) || 'null');
+  } catch {
+    return null;
+  }
+}
+
+function saveCheckin(data) {
+  localStorage.setItem(getCheckinStorageKey(), JSON.stringify(data));
+}
+
+function clearCheckin() {
+  localStorage.removeItem(getCheckinStorageKey());
+}
+
 // Real-Time Date aur Time Auto-Fill System
 let liveClockInterval = null;
 const userEditedFields = new Set();
@@ -60,18 +79,67 @@ function getLocalDateTimeStrings() {
   return { dateStr, timeStr };
 }
 
+function applyAttendanceWorkflowUI() {
+  const statusVal = $('shift-status') ? $('shift-status').value : 'Present';
+  const activeIn = getSavedCheckin();
+
+  if (statusVal === 'Absent') {
+    $('present-fields').style.display = 'none';
+    $('checkin-banner').style.display = 'none';
+    $('cancel-checkin-btn').style.display = 'none';
+    $('in-date').disabled = false;
+    $('shift-submit-btn').textContent = 'Submit Absent';
+    return;
+  }
+
+  $('present-fields').style.display = 'block';
+
+  if (!activeIn) {
+    // Step 1: Pehle In Date & In Time submit karna zaroori hai, Out Date locked rahega
+    $('checkin-banner').style.display = 'none';
+    $('cancel-checkin-btn').style.display = 'none';
+    $('in-date').disabled = false;
+    $('in-time').disabled = false;
+    $('out-date').disabled = true;
+    $('out-time').disabled = true;
+    $('out-fields-box').style.opacity = '0.55';
+    $('out-lock-tag').textContent = '(Locked — Submit In Date first)';
+    $('shift-submit-btn').textContent = 'Submit In Date & Time';
+  } else {
+    // Step 2: In Date submit ho chuka hai, ab Out Date & Out Time khul gaya hai
+    $('checkin-banner').style.display = 'block';
+    $('checkin-banner').textContent = `Checked In: ${activeIn.in_date} at ${activeIn.in_time} — Now submit Out Date & Time`;
+    $('cancel-checkin-btn').style.display = 'block';
+
+    $('in-date').value = activeIn.in_date;
+    $('in-time').value = activeIn.in_time;
+    $('in-date').disabled = true;
+    $('in-time').disabled = true;
+
+    $('out-date').disabled = false;
+    $('out-time').disabled = false;
+    $('out-fields-box').style.opacity = '1';
+    $('out-lock-tag').textContent = '(Unlocked — Ready to Submit)';
+    $('shift-submit-btn').textContent = 'Submit Out & Complete';
+  }
+}
+
 function syncRealTimeDateTime(forceReset = false) {
   if (forceReset) userEditedFields.clear();
   const { dateStr, timeStr } = getLocalDateTimeStrings();
+  const activeIn = getSavedCheckin();
 
-  if ($('in-date') && !userEditedFields.has('in-date')) $('in-date').value = dateStr;
+  if (!activeIn) {
+    if ($('in-date') && !userEditedFields.has('in-date')) $('in-date').value = dateStr;
+    if ($('in-time') && !userEditedFields.has('in-time')) $('in-time').value = timeStr;
+  }
   if ($('out-date') && !userEditedFields.has('out-date')) $('out-date').value = dateStr;
-  if ($('in-time') && !userEditedFields.has('in-time')) $('in-time').value = timeStr;
   if ($('out-time') && !userEditedFields.has('out-time')) $('out-time').value = timeStr;
 }
 
 function startLiveDateTimeAutoFill() {
   syncRealTimeDateTime(true);
+  applyAttendanceWorkflowUI();
   if (liveClockInterval) clearInterval(liveClockInterval);
   liveClockInterval = setInterval(() => syncRealTimeDateTime(false), 1000);
 }
@@ -132,6 +200,7 @@ async function loadApp(forcedRole = null) {
     if (!role) {
       const me = await apiFetch('/api/me');
       role = me.role;
+      if (me.empId) currentEmpKey = me.empId;
     }
     showDashboardView(role);
 
@@ -155,6 +224,10 @@ async function loadApp(forcedRole = null) {
 async function renderEmployee() {
   const data = await apiFetch('/api/shifts');
   const { profile, shifts, summary } = data;
+  if (profile && profile.empId) {
+    currentEmpKey = profile.empId;
+    applyAttendanceWorkflowUI();
+  }
 
   $('emp-present').textContent = summary.present;
   $('emp-absent').textContent = summary.absent;
@@ -293,7 +366,6 @@ window.deleteShift = async (id) => {
 };
 
 document.addEventListener('DOMContentLoaded', () => {
-  // Agar user khud koi date/time badle toh us field ka auto-update rok dein
   ['in-date', 'out-date', 'in-time', 'out-time'].forEach((fieldId) => {
     const el = $(fieldId);
     if (el) {
@@ -308,7 +380,6 @@ document.addEventListener('DOMContentLoaded', () => {
     showToast('Logged Out');
   };
 
-  // Admin Login
   $('form-admin-login').addEventListener('submit', async (e) => {
     e.preventDefault();
     const [emailEl, pinEl] = e.target.querySelectorAll('input');
@@ -327,10 +398,10 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  // Employee Login
   $('form-emp-login').addEventListener('submit', async (e) => {
     e.preventDefault();
     const [idEl, passEl] = e.target.querySelectorAll('input');
+    currentEmpKey = idEl.value.trim().toLowerCase() || 'default';
     try {
       const res = await apiFetch('/api/login', {
         method: 'POST',
@@ -346,7 +417,6 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  // Employee Register
   $('form-emp-reg').addEventListener('submit', async (e) => {
     e.preventDefault();
     const empId = $('reg-emp-id').value.trim();
@@ -392,26 +462,79 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  $('shift-status').addEventListener('change', (e) => {
-    $('present-fields').style.display = e.target.value === 'Absent' ? 'none' : 'block';
+  $('shift-status').addEventListener('change', () => {
+    applyAttendanceWorkflowUI();
+  });
+
+  $('cancel-checkin-btn').addEventListener('click', () => {
+    if (!confirm('Cancel current check-in and reset In Date?')) return;
+    clearCheckin();
+    syncRealTimeDateTime(true);
+    applyAttendanceWorkflowUI();
+    showToast('Check-in reset.');
   });
 
   $('shift-form').addEventListener('submit', async (e) => {
     e.preventDefault();
+    const statusVal = $('shift-status').value;
+
+    // Case 1: Absent
+    if (statusVal === 'Absent') {
+      try {
+        await apiFetch('/api/shifts', {
+          method: 'POST',
+          body: JSON.stringify({
+            status: 'Absent',
+            in_date: $('in-date').value,
+            in_time: '',
+            out_date: '',
+            out_time: ''
+          })
+        });
+        showToast('Absent Attendance Submitted.');
+        syncRealTimeDateTime(true);
+        applyAttendanceWorkflowUI();
+        await renderEmployee();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+      return;
+    }
+
+    // Case 2: Present -> Step 1 (In Date & In Time submit karna zaroori hai)
+    const activeIn = getSavedCheckin();
+    if (!activeIn) {
+      const inDate = $('in-date').value;
+      const inTime = $('in-time').value;
+      if (!inDate || !inTime) {
+        showToast('Please enter In Date and In Time first.', true);
+        return;
+      }
+      saveCheckin({ in_date: inDate, in_time: inTime });
+      userEditedFields.delete('out-date');
+      userEditedFields.delete('out-time');
+      syncRealTimeDateTime(false);
+      applyAttendanceWorkflowUI();
+      showToast('In Date & Time submitted! Out Date is now unlocked.');
+      return;
+    }
+
+    // Case 3: Present -> Step 2 (Out Date & Out Time ke saath poori attendance submit karna)
     try {
       await apiFetch('/api/shifts', {
         method: 'POST',
         body: JSON.stringify({
-          status: $('shift-status').value,
-          in_date: $('in-date').value,
-          in_time: $('in-time').value,
+          status: 'Present',
+          in_date: activeIn.in_date,
+          in_time: activeIn.in_time,
           out_date: $('out-date').value,
           out_time: $('out-time').value
         })
       });
-      showToast('Attendance Saved.');
-      e.target.reset();
+      clearCheckin();
+      showToast('Attendance Submitted Successfully!');
       syncRealTimeDateTime(true);
+      applyAttendanceWorkflowUI();
       await renderEmployee();
     } catch (err) {
       showToast(err.message, true);
