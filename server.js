@@ -1,4 +1,3 @@
-
 const express = require('express');
 const path = require('path');
 const bcrypt = require('bcryptjs');
@@ -24,7 +23,6 @@ const pool = new Pool({
   ssl: { rejectUnauthorized: false }
 });
 
-// Convert SQLite-style ? placeholders to PostgreSQL $1, $2, etc.
 const convertPlaceholders = sql => {
   let index = 0;
   return sql.replace(/\?/g, () => '$' + (++index));
@@ -77,26 +75,32 @@ async function initDb() {
 // ---- Helpers ----
 const r2 = n => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const TIME_RE = /^\d{2}:\d{2}$/;
+const TIME_RE = /^\d{1,2}:\d{2}(:\d{2})?$/;
+
+const normTime = t => {
+  const s = String(t || '').trim();
+  const m = s.match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return s;
+  return `${m[1].padStart(2, '0')}:${m[2]}`;
+};
 
 const ts = (d, t) => {
   const [y, m, da] = d.split('-').map(Number);
-  const [h, mi] = t.split(':').map(Number);
+  const [h, mi] = normTime(t).split(':').map(Number);
   return Date.UTC(y, m - 1, da, h, mi);
 };
 
-const fixUser = u => u && { ...u, rate: Number(u.rate) };
+const fixUser = u => u && { ...u, rate: Number(u.rate || DEFAULT_RATE) };
 
 const fixShift = s => ({
   ...s,
-  hours: Number(s.hours),
-  rate: Number(s.rate),
-  earnings: Number(s.earnings)
+  hours: Number(s.hours || 0),
+  rate: Number(s.rate || 0),
+  earnings: Number(s.earnings || 0)
 });
 
 const lc = s => String(s || '').trim().toLowerCase();
 
-// Validates a shift and calculates hours/earnings.
 function calcShift(b, rate) {
   const status = b.status;
 
@@ -120,32 +124,36 @@ function calcShift(b, rate) {
     };
   }
 
+  const inT = normTime(b.in_time);
+  const outT = normTime(b.out_time);
+
   if (
-    !TIME_RE.test(b.in_time || '') ||
+    !TIME_RE.test(inT) ||
     !DATE_RE.test(b.out_date || '') ||
-    !TIME_RE.test(b.out_time || '')
+    !TIME_RE.test(outT)
   ) {
     return {
       error: 'In Time, Out Date and Out Time are required for Present'
     };
   }
 
-  const diff = ts(b.out_date, b.out_time) - ts(b.in_date, b.in_time);
+  const diff = ts(b.out_date, outT) - ts(b.in_date, inT);
 
   if (!(diff > 0)) {
     return { error: 'Out date/time must be after In date/time' };
   }
 
   const hours = r2(diff / 3600000);
+  const safeRate = Number(rate) || DEFAULT_RATE;
 
   return {
     status,
     in_date: b.in_date,
-    in_time: b.in_time,
+    in_time: inT,
     out_date: b.out_date,
-    out_time: b.out_time,
+    out_time: outT,
     hours,
-    earnings: r2(hours * rate)
+    earnings: r2(hours * safeRate)
   };
 }
 
@@ -160,31 +168,37 @@ function summarize(shifts) {
   };
 }
 
-function setCookie(res, payload) {
+function issueAuth(res, payload) {
   const token = jwt.sign(payload, SECRET, { expiresIn: '30d' });
 
   res.cookie('rms', token, {
     httpOnly: true,
-    sameSite: 'lax',
+    sameSite: PROD ? 'none' : 'lax',
     secure: PROD,
     maxAge: 30 * 864e5,
     path: '/'
   });
+
+  return token;
 }
 
 const wrap = fn => (req, res) =>
   fn(req, res).catch(e => {
-    console.error(e);
-    res.status(500).json({ error: 'Server error' });
+    console.error('API Error:', e);
+    res.status(500).json({ error: e.message || 'Server error' });
   });
 
-// ---- Auth middleware ----
+// ---- Auth middleware (Supports both Authorization Bearer token & Cookie) ----
 function auth(req, res, next) {
   try {
-    req.auth = jwt.verify(req.cookies.rms, SECRET);
+    const authHdr = req.headers.authorization || '';
+    const bearer = authHdr.startsWith('Bearer ') ? authHdr.slice(7).trim() : '';
+    const token = bearer || (req.cookies && req.cookies.rms);
+    if (!token) return res.status(401).json({ error: 'Not logged in' });
+    req.auth = jwt.verify(token, SECRET);
     next();
   } catch {
-    res.status(401).json({ error: 'Not logged in' });
+    res.status(401).json({ error: 'Session expired, please login again' });
   }
 }
 
@@ -192,7 +206,6 @@ function adminOnly(req, res, next) {
   if (req.auth.role === 'admin' && req.auth.email === ADMIN_EMAIL) {
     return next();
   }
-
   res.status(403).json({ error: 'Admin access only' });
 }
 
@@ -223,7 +236,7 @@ app.post('/api/register', wrap(async (req, res) => {
 
   if (!empId || !name || !/^\S+@\S+\.\S+$/.test(email)) {
     return res.status(400).json({
-      error: 'Employee ID, name and a valid email are required'
+      error: 'Employee ID, name and valid mobile number are required'
     });
   }
 
@@ -235,18 +248,18 @@ app.post('/api/register', wrap(async (req, res) => {
 
   if (email === ADMIN_EMAIL) {
     return res.status(403).json({
-      error: 'This email cannot be registered'
+      error: 'This ID cannot be registered'
     });
   }
 
   const dup = await db.all(
-    'SELECT id FROM users WHERE emp_id = ? OR email = ?',
+    'SELECT id FROM users WHERE LOWER(emp_id) = LOWER(?) OR email = ?',
     [empId, email]
   );
 
   if (dup.length) {
     return res.status(409).json({
-      error: 'Employee ID or email already registered'
+      error: 'Employee ID or Mobile Number already registered'
     });
   }
 
@@ -267,7 +280,7 @@ app.post('/api/register', wrap(async (req, res) => {
 
   res.json({
     ok: true,
-    message: 'Registered. Wait for admin approval.'
+    message: 'Registered! Wait for admin approval.'
   });
 }));
 
@@ -280,8 +293,8 @@ app.post('/api/login', wrap(async (req, res) => {
       return res.status(401).json({ error: 'Invalid credentials' });
     }
 
-    setCookie(res, { role: 'admin', email: ADMIN_EMAIL });
-    return res.json({ ok: true, role: 'admin' });
+    const token = issueAuth(res, { role: 'admin', email: ADMIN_EMAIL });
+    return res.json({ ok: true, role: 'admin', token });
   }
 
   const [u] = await db.all(
@@ -293,8 +306,8 @@ app.post('/api/login', wrap(async (req, res) => {
     return res.status(401).json({ error: 'Invalid credentials' });
   }
 
-  setCookie(res, { role: 'employee', uid: u.id });
-  res.json({ ok: true, role: 'employee' });
+  const token = issueAuth(res, { role: 'employee', uid: u.id });
+  res.json({ ok: true, role: 'employee', token });
 }));
 
 app.post('/api/logout', (req, res) => {
@@ -347,7 +360,7 @@ app.get('/api/shifts', auth, employeeOnly, wrap(async (req, res) => {
 app.post('/api/shifts', auth, employeeOnly, wrap(async (req, res) => {
   if (req.user.status !== 'Approved') {
     return res.status(403).json({
-      error: 'Your account is not approved to submit attendance'
+      error: 'Your account is not approved by Admin yet'
     });
   }
 
@@ -381,7 +394,7 @@ app.post('/api/shifts', auth, employeeOnly, wrap(async (req, res) => {
       c.out_time,
       c.status,
       c.hours,
-      req.user.rate,
+      Number(req.user.rate) || DEFAULT_RATE,
       c.earnings,
       new Date().toISOString()
     ]
@@ -389,8 +402,6 @@ app.post('/api/shifts', auth, employeeOnly, wrap(async (req, res) => {
 
   res.json({ ok: true });
 }));
-
-// Employees have no PUT/DELETE shift routes: submitted entries are locked.
 
 // ---- Admin routes ----
 const admin = [auth, adminOnly];
@@ -496,59 +507,6 @@ app.get('/api/admin/shifts', ...admin, wrap(async (req, res) => {
   res.json(await queryShifts(req.query));
 }));
 
-app.put('/api/admin/shifts/:id', ...admin, wrap(async (req, res) => {
-  const [s] = await db.all(
-    'SELECT * FROM shifts WHERE id = ?',
-    [req.params.id]
-  );
-
-  if (!s) {
-    return res.status(404).json({ error: 'Shift not found' });
-  }
-
-  const rate =
-    req.body.rate !== undefined && req.body.rate !== ''
-      ? r2(req.body.rate)
-      : Number(s.rate);
-
-  const c = calcShift(req.body, rate);
-
-  if (c.error) {
-    return res.status(400).json({ error: c.error });
-  }
-
-  const dup = await db.all(
-    'SELECT id FROM shifts WHERE user_id = ? AND in_date = ? AND id <> ?',
-    [s.user_id, c.in_date, s.id]
-  );
-
-  if (dup.length) {
-    return res.status(409).json({
-      error: 'That employee already has a shift on this In Date'
-    });
-  }
-
-  await db.run(
-    `UPDATE shifts
-     SET in_date = ?, in_time = ?, out_date = ?, out_time = ?,
-         status = ?, hours = ?, rate = ?, earnings = ?
-     WHERE id = ?`,
-    [
-      c.in_date,
-      c.in_time,
-      c.out_date,
-      c.out_time,
-      c.status,
-      c.hours,
-      rate,
-      c.earnings,
-      s.id
-    ]
-  );
-
-  res.json({ ok: true });
-}));
-
 app.delete('/api/admin/shifts/:id', ...admin, wrap(async (req, res) => {
   await db.run(
     'DELETE FROM shifts WHERE id = ?',
@@ -560,7 +518,6 @@ app.delete('/api/admin/shifts/:id', ...admin, wrap(async (req, res) => {
 
 app.get('/api/admin/export.csv', ...admin, wrap(async (req, res) => {
   const { shifts, totals } = await queryShifts(req.query);
-
   const esc = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
 
   const lines = [
@@ -617,10 +574,6 @@ app.get('/api/admin/export.csv', ...admin, wrap(async (req, res) => {
 // ---- Static files and start ----
 app.use(express.static(path.join(__dirname, 'public')));
 
-app.get('/sw.js', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'sw.js'));
-});
-
 app.use('/api', (req, res) => {
   res.status(404).json({ error: 'Not found' });
 });
@@ -632,7 +585,6 @@ app.get('*', (req, res) => {
 initDb()
   .then(() => {
     const port = process.env.PORT || 3000;
-
     app.listen(port, () => {
       console.log(`RMS Attendance running on ${port} (PostgreSQL)`);
     });
