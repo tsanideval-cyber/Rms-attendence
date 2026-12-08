@@ -1,6 +1,6 @@
 const $ = (id) => document.getElementById(id);
 
-// Purane Service Worker cache ko hatane ke liye (taaki auto-refresh na ho)
+// Purane Service Worker cache ko hatane ke liye
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.getRegistrations().then((regs) => {
     regs.forEach((r) => r.unregister());
@@ -48,6 +48,34 @@ window.switchAuthTab = function(targetId, btn) {
   });
 };
 
+// Real-Time Date aur Time Auto-Fill System
+let liveClockInterval = null;
+const userEditedFields = new Set();
+
+function getLocalDateTimeStrings() {
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  const dateStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  const timeStr = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  return { dateStr, timeStr };
+}
+
+function syncRealTimeDateTime(forceReset = false) {
+  if (forceReset) userEditedFields.clear();
+  const { dateStr, timeStr } = getLocalDateTimeStrings();
+
+  if ($('in-date') && !userEditedFields.has('in-date')) $('in-date').value = dateStr;
+  if ($('out-date') && !userEditedFields.has('out-date')) $('out-date').value = dateStr;
+  if ($('in-time') && !userEditedFields.has('in-time')) $('in-time').value = timeStr;
+  if ($('out-time') && !userEditedFields.has('out-time')) $('out-time').value = timeStr;
+}
+
+function startLiveDateTimeAutoFill() {
+  syncRealTimeDateTime(true);
+  if (liveClockInterval) clearInterval(liveClockInterval);
+  liveClockInterval = setInterval(() => syncRealTimeDateTime(false), 1000);
+}
+
 const toBackendContact = (val) => {
   const clean = String(val || '').trim();
   return /^\d{10}$/.test(clean) ? `${clean}@rms.local` : clean;
@@ -86,10 +114,12 @@ function showDashboardView(role) {
   } else {
     $('admin-dashboard').style.display = 'none';
     $('employee-dashboard').style.display = 'block';
+    startLiveDateTimeAutoFill();
   }
 }
 
 function showLoginView() {
+  if (liveClockInterval) clearInterval(liveClockInterval);
   $('auth-section').style.display = 'block';
   $('logout-btn').style.display = 'none';
   $('employee-dashboard').style.display = 'none';
@@ -263,6 +293,15 @@ window.deleteShift = async (id) => {
 };
 
 document.addEventListener('DOMContentLoaded', () => {
+  // Agar user khud koi date/time badle toh us field ka auto-update rok dein
+  ['in-date', 'out-date', 'in-time', 'out-time'].forEach((fieldId) => {
+    const el = $(fieldId);
+    if (el) {
+      el.addEventListener('input', () => userEditedFields.add(fieldId));
+      el.addEventListener('change', () => userEditedFields.add(fieldId));
+    }
+  });
+
   $('logout-btn').onclick = async () => {
     await apiFetch('/api/logout', { method: 'POST' }).catch(() => {});
     showLoginView();
@@ -372,6 +411,7 @@ document.addEventListener('DOMContentLoaded', () => {
       });
       showToast('Attendance Saved.');
       e.target.reset();
+      syncRealTimeDateTime(true);
       await renderEmployee();
     } catch (err) {
       showToast(err.message, true);
