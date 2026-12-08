@@ -110,7 +110,7 @@
           </optgroup>
           <optgroup label="Regional Rural & Co-operative Banks (ग्रामीण व सहकारी बैंक)">
             <option value="Jharkhand Rajya Gramin Bank (JRGB)">Jharkhand Rajya Gramin Bank (JRGB)</option>
-            <option value="Bank of Maharashtra Gramin / Maharashtra Gramin Bank">Maharashtra Gramin Bank</option>
+            <option value="Maharashtra Gramin Bank">Maharashtra Gramin Bank</option>
             <option value="Vidharbha Konkan Gramin Bank">Vidharbha Konkan Gramin Bank</option>
             <option value="Dakshin Bihar Gramin Bank">Dakshin Bihar Gramin Bank</option>
             <option value="Uttar Bihar Gramin Bank">Uttar Bihar Gramin Bank</option>
@@ -154,25 +154,35 @@
 
       <div class="card">
         <h3>Add attendance</h3>
+        <div id="checkin-banner" style="display:none;background:#ecfdf5;border:1px solid #10b981;color:#065f46;padding:10px 12px;border-radius:10px;font-size:12.5px;font-weight:700;margin-bottom:12px;"></div>
         <form id="shift-form">
           <label>Status</label>
           <select id="shift-status">
             <option value="Present">Present</option>
             <option value="Absent">Absent</option>
           </select>
+
           <label>In Date</label>
           <input type="date" id="in-date" required />
+
           <div id="present-fields">
             <label>In Time</label>
             <input type="time" id="in-time" />
-            <label>Out Date</label>
-            <input type="date" id="out-date" />
-            <label>Out Time</label>
-            <input type="time" id="out-time" />
+
+            <div id="out-fields-box">
+              <label>Out Date <span id="out-lock-tag" style="color:#dc2626;font-size:11px;">(Locked until In Date submitted)</span></label>
+              <input type="date" id="out-date" disabled />
+
+              <label>Out Time</label>
+              <input type="time" id="out-time" disabled />
+            </div>
           </div>
+
           <label>Hourly Rate (₹)</label>
           <input type="text" id="emp-rate" readonly />
-          <button type="submit" class="btn-primary">Save</button>
+
+          <button type="submit" id="shift-submit-btn" class="btn-primary">Submit</button>
+          <button type="button" id="cancel-checkin-btn" class="btn-sm" style="display:none;width:100%;margin-top:8px;text-align:center;">Reset / Cancel Check-in</button>
         </form>
       </div>
 
