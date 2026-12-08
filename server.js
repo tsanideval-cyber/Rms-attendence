@@ -64,30 +64,37 @@ async function initDb() {
     out_date TEXT NOT NULL DEFAULT '',
     out_time TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL,
-    hours NUMERIC(10,2) NOT NULL DEFAULT 0,
+    hours NUMERIC(10,4) NOT NULL DEFAULT 0,
     rate NUMERIC(10,2) NOT NULL DEFAULT 0,
     earnings NUMERIC(10,2) NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     UNIQUE (user_id, in_date)
   )`);
+
+  // Purane decimal(10,2) hours column ko seconds accuracy ke liye NUMERIC(10,4) mein upgrade karein
+  await db.run(`ALTER TABLE shifts ALTER COLUMN hours TYPE NUMERIC(10,4)`).catch(() => {});
 }
 
 // ---- Helpers ----
 const r2 = n => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+const r4 = n => Math.round((Number(n) + Number.EPSILON) * 10000) / 10000;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^\d{1,2}:\d{2}(:\d{2})?$/;
 
 const normTime = t => {
   const s = String(t || '').trim();
-  const m = s.match(/^(\d{1,2}):(\d{2})/);
+  const m = s.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?/);
   if (!m) return s;
-  return `${m[1].padStart(2, '0')}:${m[2]}`;
+  const hh = m[1].padStart(2, '0');
+  const mm = m[2];
+  const ss = (m[3] || '00').padStart(2, '0');
+  return `${hh}:${mm}:${ss}`;
 };
 
 const ts = (d, t) => {
   const [y, m, da] = d.split('-').map(Number);
-  const [h, mi] = normTime(t).split(':').map(Number);
-  return Date.UTC(y, m - 1, da, h, mi);
+  const [h, mi, s] = normTime(t).split(':').map(Number);
+  return Date.UTC(y, m - 1, da, h, mi, s || 0);
 };
 
 const fixUser = u => u && { ...u, rate: Number(u.rate || DEFAULT_RATE) };
@@ -143,7 +150,7 @@ function calcShift(b, rate) {
     return { error: 'Out date/time must be after In date/time' };
   }
 
-  const hours = r2(diff / 3600000);
+  const exactHours = diff / 3600000;
   const safeRate = Number(rate) || DEFAULT_RATE;
 
   return {
@@ -152,8 +159,8 @@ function calcShift(b, rate) {
     in_time: inT,
     out_date: b.out_date,
     out_time: outT,
-    hours,
-    earnings: r2(hours * safeRate)
+    hours: r4(exactHours),
+    earnings: r2(exactHours * safeRate)
   };
 }
 
@@ -163,7 +170,7 @@ function summarize(shifts) {
   return {
     present: present.length,
     absent: shifts.filter(s => s.status === 'Absent').length,
-    hours: r2(present.reduce((a, s) => a + s.hours, 0)),
+    hours: r4(present.reduce((a, s) => a + s.hours, 0)),
     earnings: r2(shifts.reduce((a, s) => a + s.earnings, 0))
   };
 }
@@ -188,7 +195,7 @@ const wrap = fn => (req, res, next) =>
     res.status(500).json({ error: e.message || 'Server error' });
   });
 
-// ---- Auth middleware (Supports both Authorization Bearer token & Cookie) ----
+// ---- Auth middleware ----
 function auth(req, res, next) {
   try {
     const authHdr = req.headers.authorization || '';
@@ -497,7 +504,7 @@ async function queryShifts(q) {
   return {
     shifts: rows,
     totals: {
-      hours: r2(rows.reduce((a, s) => a + s.hours, 0)),
+      hours: r4(rows.reduce((a, s) => a + s.hours, 0)),
       earnings: r2(rows.reduce((a, s) => a + s.earnings, 0))
     }
   };
@@ -516,6 +523,14 @@ app.delete('/api/admin/shifts/:id', ...admin, wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+function fmtHMS(decHours) {
+  const totalSec = Math.round((Number(decHours) || 0) * 3600);
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  return `${h}h ${m}m ${s}s`;
+}
+
 app.get('/api/admin/export.csv', ...admin, wrap(async (req, res) => {
   const { shifts, totals } = await queryShifts(req.query);
   const esc = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
@@ -529,7 +544,7 @@ app.get('/api/admin/export.csv', ...admin, wrap(async (req, res) => {
       'Out Date',
       'Out Time',
       'Status',
-      'Hours',
+      'Working Time (H:M:S)',
       'Rate',
       'Earnings'
     ].map(esc).join(',')
@@ -544,7 +559,7 @@ app.get('/api/admin/export.csv', ...admin, wrap(async (req, res) => {
       s.out_date,
       s.out_time,
       s.status,
-      s.hours.toFixed(2),
+      fmtHMS(s.hours),
       s.rate.toFixed(2),
       s.earnings.toFixed(2)
     ].map(esc).join(','));
@@ -558,7 +573,7 @@ app.get('/api/admin/export.csv', ...admin, wrap(async (req, res) => {
     '',
     '',
     '',
-    totals.hours.toFixed(2),
+    fmtHMS(totals.hours),
     '',
     totals.earnings.toFixed(2)
   ].map(esc).join(','));
