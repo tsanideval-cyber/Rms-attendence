@@ -17,6 +17,15 @@ function setAuthToken(t) {
   }
 }
 
+// Hours, Minutes aur Seconds ko saaf dikhane ka helper (e.g., 17h 52m 48s)
+function formatDurationHMS(decimalHours) {
+  const totalSeconds = Math.max(0, Math.round((Number(decimalHours) || 0) * 3600));
+  const hrs = Math.floor(totalSeconds / 3600);
+  const mins = Math.floor((totalSeconds % 3600) / 60);
+  const secs = totalSeconds % 60;
+  return `${hrs}h ${String(mins).padStart(2, '0')}m ${String(secs).padStart(2, '0')}s`;
+}
+
 function showToast(msg, isError = false) {
   let toast = document.querySelector('.toast');
   if (!toast) {
@@ -87,8 +96,15 @@ function getLocalDateTimeStrings() {
   const now = new Date();
   const pad = (n) => String(n).padStart(2, '0');
   const dateStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-  const timeStr = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  const timeStr = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
   return { dateStr, timeStr };
+}
+
+function enableSecondsOnTimeInputs() {
+  ['in-time', 'out-time'].forEach((id) => {
+    const el = $(id);
+    if (el) el.setAttribute('step', '1');
+  });
 }
 
 function applyAttendanceWorkflowUI() {
@@ -136,6 +152,7 @@ function applyAttendanceWorkflowUI() {
 
 function syncRealTimeDateTime(forceReset = false) {
   if (forceReset) userEditedFields.clear();
+  enableSecondsOnTimeInputs();
   const { dateStr, timeStr } = getLocalDateTimeStrings();
   const activeIn = getSavedCheckin();
 
@@ -242,7 +259,8 @@ async function renderEmployee() {
 
   $('emp-present').textContent = summary.present;
   $('emp-absent').textContent = summary.absent;
-  $('emp-hours').textContent = Number(summary.hours).toFixed(2);
+  $('emp-hours').style.fontSize = '18px';
+  $('emp-hours').textContent = formatDurationHMS(summary.hours);
   $('emp-earnings').textContent = `₹${Number(summary.earnings).toFixed(2)}`;
   $('emp-rate').value = Number(profile.rate || 58.33).toFixed(2);
 
@@ -254,7 +272,7 @@ async function renderEmployee() {
           <span>₹${Number(s.earnings).toFixed(2)}</span>
         </div>
         <div style="font-size:12px;color:#4b5563;margin-top:4px;">
-          ${s.status === 'Absent' ? s.in_date : `In ${s.in_date} ${s.in_time} · Out ${s.out_date} ${s.out_time}<br>${Number(s.hours).toFixed(2)} h × ₹${Number(s.rate).toFixed(2)}`}
+          ${s.status === 'Absent' ? s.in_date : `In ${s.in_date} ${s.in_time} · Out ${s.out_date} ${s.out_time}<br><strong>${formatDurationHMS(s.hours)}</strong> × ₹${Number(s.rate).toFixed(2)}/hr`}
         </div>
       </div>`).join('')
     : '<p style="color:#6b7280;font-size:13px;">No shifts yet.</p>';
@@ -275,7 +293,8 @@ async function renderAdmin() {
 
   $('adm-present').textContent = presentCount;
   $('adm-absent').textContent = absentCount;
-  $('adm-hours').textContent = Number(totals.hours).toFixed(2);
+  $('adm-hours').style.fontSize = '18px';
+  $('adm-hours').textContent = formatDurationHMS(totals.hours);
   $('adm-earnings').textContent = `₹${Number(totals.earnings).toFixed(2)}`;
 
   $('admin-employees').innerHTML = employees.length
@@ -313,7 +332,7 @@ async function renderAdmin() {
           <span>${s.status === 'Absent' ? 'Absent' : '₹' + Number(s.earnings).toFixed(2)}</span>
         </div>
         <div style="font-size:12px;color:#4b5563;margin:4px 0;">
-          ${s.status === 'Absent' ? s.in_date : `In ${s.in_date} ${s.in_time}<br>Out ${s.out_date} ${s.out_time}<br>${Number(s.hours).toFixed(2)} h × ₹${Number(s.rate).toFixed(2)}`}
+          ${s.status === 'Absent' ? s.in_date : `In ${s.in_date} ${s.in_time}<br>Out ${s.out_date} ${s.out_time}<br><strong>${formatDurationHMS(s.hours)}</strong> × ₹${Number(s.rate).toFixed(2)}/hr`}
         </div>
         <div style="display:flex;gap:6px;margin-top:6px;">
           <button class="btn-sm" onclick="deleteShift(${s.id})">Delete</button>
@@ -377,6 +396,8 @@ window.deleteShift = async (id) => {
 };
 
 document.addEventListener('DOMContentLoaded', () => {
+  enableSecondsOnTimeInputs();
+
   ['in-date', 'out-date', 'in-time', 'out-time'].forEach((fieldId) => {
     const el = $(fieldId);
     if (el) {
