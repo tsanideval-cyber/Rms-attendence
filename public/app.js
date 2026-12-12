@@ -164,6 +164,7 @@ let currentEmpKey = 'default';
 let cachedEmployeeShifts = [];
 let activeWorkLocation = null;
 let latestSelfieDataUrl = '';
+let selfieCapturedStamp = null;
 let isSubmittingShift = false;
 
 const getCheckinStorageKey = () => `rms_active_checkin_${currentEmpKey}`;
@@ -183,6 +184,7 @@ function saveCheckin(data) {
 function clearCheckin() {
   localStorage.removeItem(getCheckinStorageKey());
   latestSelfieDataUrl = '';
+  selfieCapturedStamp = null;
   if ($('selfie-input')) $('selfie-input').value = '';
   if ($('selfie-preview')) $('selfie-preview').style.display = 'none';
 }
@@ -192,7 +194,6 @@ function findSubmittedShiftByDate(dateStr) {
 }
 
 let liveClockInterval = null;
-const userEditedFields = new Set();
 
 function getLocalDateTimeStrings() {
   const now = new Date();
@@ -202,14 +203,18 @@ function getLocalDateTimeStrings() {
   return { dateStr, timeStr };
 }
 
-function enableSecondsOnTimeInputs() {
-  ['in-time', 'out-time'].forEach((id) => {
+// Sabhi Date/Time boxes ko 100% Auto-Lock (readonly) rakhna taaki manual edit na ho sake
+function enforceAutoRealTimeLocks() {
+  ['in-date', 'in-time', 'out-date', 'out-time'].forEach((id) => {
     const el = $(id);
-    if (el) el.setAttribute('step', '1');
+    if (el) {
+      if (id.includes('time')) el.setAttribute('step', '1');
+      el.setAttribute('readonly', 'readonly');
+      el.style.pointerEvents = 'none';
+    }
   });
 }
 
-// Button state helper: har click aur stage par rang aur text badalna
 function setSubmitButtonState(text, bgGradient, disabled = false) {
   const btn = $('shift-submit-btn');
   if (!btn) return;
@@ -222,6 +227,7 @@ function setSubmitButtonState(text, bgGradient, disabled = false) {
 
 function applyAttendanceWorkflowUI() {
   if (isSubmittingShift) return;
+  enforceAutoRealTimeLocks();
   const statusVal = $('shift-status') ? $('shift-status').value : 'Present';
   const activeIn = getSavedCheckin();
 
@@ -230,7 +236,7 @@ function applyAttendanceWorkflowUI() {
     $('checkin-banner').style.display = 'none';
     $('cancel-checkin-btn').style.display = 'none';
     $('in-date').disabled = false;
-    setSubmitButtonState('Submit Absent', 'linear-gradient(135deg, #dc2626 0%, #e11d48 100%)', false);
+    setSubmitButtonState('Submit Absent (Auto Today)', 'linear-gradient(135deg, #dc2626 0%, #e11d48 100%)', false);
     return;
   }
 
@@ -245,7 +251,11 @@ function applyAttendanceWorkflowUI() {
     $('out-time').disabled = true;
     $('out-fields-box').style.opacity = '0.55';
     $('out-lock-tag').textContent = '(Locked — Submit In Date first)';
-    setSubmitButtonState('Submit In Date & Time', 'linear-gradient(135deg, #2563eb 0%, #4f46e5 50%, #7c3aed 100%)', false);
+    if (latestSelfieDataUrl && selfieCapturedStamp) {
+      setSubmitButtonState(`✓ Selfie & Time (${selfieCapturedStamp.timeStr}) Ready — Submit In`, 'linear-gradient(135deg, #2563eb 0%, #059669 100%)', false);
+    } else {
+      setSubmitButtonState('Submit In Date & Time', 'linear-gradient(135deg, #2563eb 0%, #4f46e5 50%, #7c3aed 100%)', false);
+    }
   } else {
     $('checkin-banner').style.display = 'block';
     $('checkin-banner').textContent = `✓ Checked In: ${activeIn.in_date} at ${activeIn.in_time} — Now submit Out Date & Time`;
@@ -265,30 +275,30 @@ function applyAttendanceWorkflowUI() {
     $('out-date').disabled = false;
     $('out-time').disabled = false;
     $('out-fields-box').style.opacity = '1';
-    $('out-lock-tag').textContent = '(Unlocked — Ready to Submit)';
+    $('out-lock-tag').textContent = '(Auto Real-Time — Ready to Submit)';
     setSubmitButtonState('✓ In-Time Saved! Now Submit Out & Complete', 'linear-gradient(135deg, #059669 0%, #10b981 100%)', false);
   }
 }
 
-function syncRealTimeDateTime(forceReset = false) {
-  if (forceReset) userEditedFields.clear();
-  enableSecondsOnTimeInputs();
+function syncRealTimeDateTime() {
+  enforceAutoRealTimeLocks();
   const { dateStr, timeStr } = getLocalDateTimeStrings();
   const activeIn = getSavedCheckin();
 
   if (!activeIn) {
-    if ($('in-date') && !userEditedFields.has('in-date')) $('in-date').value = dateStr;
-    if ($('in-time') && !userEditedFields.has('in-time')) $('in-time').value = timeStr;
+    const targetIn = selfieCapturedStamp || { dateStr, timeStr };
+    if ($('in-date')) $('in-date').value = targetIn.dateStr;
+    if ($('in-time')) $('in-time').value = targetIn.timeStr;
   }
-  if ($('out-date') && !userEditedFields.has('out-date')) $('out-date').value = dateStr;
-  if ($('out-time') && !userEditedFields.has('out-time')) $('out-time').value = timeStr;
+  if ($('out-date')) $('out-date').value = dateStr;
+  if ($('out-time')) $('out-time').value = timeStr;
 }
 
 function startLiveDateTimeAutoFill() {
-  syncRealTimeDateTime(true);
+  syncRealTimeDateTime();
   applyAttendanceWorkflowUI();
   if (liveClockInterval) clearInterval(liveClockInterval);
-  liveClockInterval = setInterval(() => syncRealTimeDateTime(false), 1000);
+  liveClockInterval = setInterval(() => syncRealTimeDateTime(), 1000);
 }
 
 const toBackendContact = (val) => {
@@ -749,15 +759,7 @@ window.deleteShift = async (id) => {
 };
 
 document.addEventListener('DOMContentLoaded', () => {
-  enableSecondsOnTimeInputs();
-
-  ['in-date', 'out-date', 'in-time', 'out-time'].forEach((fieldId) => {
-    const el = $(fieldId);
-    if (el) {
-      el.addEventListener('input', () => userEditedFields.add(fieldId));
-      el.addEventListener('change', () => userEditedFields.add(fieldId));
-    }
-  });
+  enforceAutoRealTimeLocks();
 
   if ($('selfie-input')) {
     $('selfie-input').addEventListener('change', async (e) => {
@@ -765,14 +767,15 @@ document.addEventListener('DOMContentLoaded', () => {
       if (!file) return;
       try {
         latestSelfieDataUrl = await compressSelfieFile(file);
+        // Selfie lete hi exact real-time capture aur lock
+        selfieCapturedStamp = getLocalDateTimeStrings();
+        syncRealTimeDateTime();
         if ($('selfie-preview')) {
           $('selfie-preview').src = latestSelfieDataUrl;
           $('selfie-preview').style.display = 'block';
         }
-        if (!getSavedCheckin() && $('shift-status').value === 'Present') {
-          setSubmitButtonState('✓ Selfie Ready — Submit In Date & Time', 'linear-gradient(135deg, #2563eb 0%, #059669 100%)', false);
-        }
-        showToast('Selfie captured!');
+        applyAttendanceWorkflowUI();
+        showToast(`Selfie & Time (${selfieCapturedStamp.timeStr}) locked!`);
       } catch (err) {
         showToast(err.message, true);
       }
@@ -977,7 +980,7 @@ document.addEventListener('DOMContentLoaded', () => {
   $('cancel-checkin-btn').addEventListener('click', () => {
     if (!confirm('Cancel current check-in and reset In Date?')) return;
     clearCheckin();
-    syncRealTimeDateTime(true);
+    syncRealTimeDateTime();
     applyAttendanceWorkflowUI();
     showToast('Check-in reset.');
   });
@@ -990,18 +993,14 @@ document.addEventListener('DOMContentLoaded', () => {
     const activeIn = getSavedCheckin();
 
     if (statusVal === 'Absent') {
-      const selectedDate = $('in-date').value;
-      if (!selectedDate) {
-        showToast('Please select In Date first.', true);
-        return;
-      }
+      const { dateStr: todayDate } = getLocalDateTimeStrings();
       if (activeIn) {
         showToast(`You already checked in on ${activeIn.in_date}. Complete or cancel check-in first.`, true);
         return;
       }
-      const existing = findSubmittedShiftByDate(selectedDate);
+      const existing = findSubmittedShiftByDate(todayDate);
       if (existing) {
-        showToast(`You have already marked ${existing.status} for ${selectedDate}.`, true);
+        showToast(`You have already marked ${existing.status} for ${todayDate}.`, true);
         return;
       }
 
@@ -1013,7 +1012,7 @@ document.addEventListener('DOMContentLoaded', () => {
           method: 'POST',
           body: JSON.stringify({
             status: 'Absent',
-            in_date: selectedDate,
+            in_date: todayDate,
             in_time: '',
             out_date: '',
             out_time: '',
@@ -1024,7 +1023,7 @@ document.addEventListener('DOMContentLoaded', () => {
         });
         setSubmitButtonState('✓ Absent Submitted!', 'linear-gradient(135deg, #059669 0%, #10b981 100%)', true);
         showToast('Absent Attendance Submitted.');
-        syncRealTimeDateTime(true);
+        syncRealTimeDateTime();
         await renderEmployee();
         setTimeout(() => {
           isSubmittingShift = false;
@@ -1039,19 +1038,14 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     if (!activeIn) {
-      const inDate = $('in-date').value;
-      const inTime = $('in-time').value;
-      if (!inDate || !inTime) {
-        showToast('Please enter In Date and In Time first.', true);
-        return;
-      }
       if (!latestSelfieDataUrl) {
         showToast('Please take a live selfie photo before submitting In Date and Time.', true);
         return;
       }
-      const existing = findSubmittedShiftByDate(inDate);
+      const stamp = selfieCapturedStamp || getLocalDateTimeStrings();
+      const existing = findSubmittedShiftByDate(stamp.dateStr);
       if (existing) {
-        showToast(`You have already marked ${existing.status} for ${inDate}.`, true);
+        showToast(`You have already marked ${existing.status} for ${stamp.dateStr}.`, true);
         return;
       }
 
@@ -1059,13 +1053,11 @@ document.addEventListener('DOMContentLoaded', () => {
       setSubmitButtonState('Checking GPS Location... ⏳', 'linear-gradient(135deg, #d97706 0%, #f59e0b 100%)', true);
       try {
         await verifyEmployeeWorkLocation();
-        saveCheckin({ in_date: inDate, in_time: inTime, selfie: latestSelfieDataUrl });
-        userEditedFields.delete('out-date');
-        userEditedFields.delete('out-time');
-        syncRealTimeDateTime(false);
+        saveCheckin({ in_date: stamp.dateStr, in_time: stamp.timeStr, selfie: latestSelfieDataUrl });
+        syncRealTimeDateTime();
         isSubmittingShift = false;
         applyAttendanceWorkflowUI();
-        showToast('In Date, Time & Selfie saved! Out Date is now unlocked.');
+        showToast(`In-Time (${stamp.timeStr}) & Selfie locked! Out Date is now unlocked.`);
       } catch (err) {
         isSubmittingShift = false;
         applyAttendanceWorkflowUI();
@@ -1080,6 +1072,7 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
+    const outNow = getLocalDateTimeStrings();
     isSubmittingShift = true;
     setSubmitButtonState('Saving Complete Attendance... ⏳', 'linear-gradient(135deg, #d97706 0%, #f59e0b 100%)', true);
     try {
@@ -1090,8 +1083,8 @@ document.addEventListener('DOMContentLoaded', () => {
           status: 'Present',
           in_date: activeIn.in_date,
           in_time: activeIn.in_time,
-          out_date: $('out-date').value,
-          out_time: $('out-time').value,
+          out_date: outNow.dateStr,
+          out_time: outNow.timeStr,
           lat: gps.lat,
           lng: gps.lng,
           selfie: selfieToSend,
@@ -1099,9 +1092,9 @@ document.addEventListener('DOMContentLoaded', () => {
         })
       });
       clearCheckin();
-      setSubmitButtonState('✓ Attendance Completed!', 'linear-gradient(135deg, #059669 0%, #10b981 100%)', true);
+      setSubmitButtonState(`✓ Completed at ${outNow.timeStr}!`, 'linear-gradient(135deg, #059669 0%, #10b981 100%)', true);
       showToast('Attendance Submitted Successfully!');
-      syncRealTimeDateTime(true);
+      syncRealTimeDateTime();
       await renderEmployee();
       setTimeout(() => {
         isSubmittingShift = false;
