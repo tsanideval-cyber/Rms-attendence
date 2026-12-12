@@ -71,6 +71,7 @@ window.switchAuthTab = function(targetId, btn) {
 };
 
 let currentEmpKey = 'default';
+let cachedEmployeeShifts = [];
 const getCheckinStorageKey = () => `rms_active_checkin_${currentEmpKey}`;
 
 function getSavedCheckin() {
@@ -87,6 +88,10 @@ function saveCheckin(data) {
 
 function clearCheckin() {
   localStorage.removeItem(getCheckinStorageKey());
+}
+
+function findSubmittedShiftByDate(dateStr) {
+  return cachedEmployeeShifts.find((s) => s.in_date === dateStr) || null;
 }
 
 let liveClockInterval = null;
@@ -252,6 +257,7 @@ async function loadApp(forcedRole = null) {
 async function renderEmployee() {
   const data = await apiFetch('/api/shifts');
   const { profile, shifts, summary } = data;
+  cachedEmployeeShifts = shifts || [];
   if (profile && profile.empId) {
     currentEmpKey = profile.empId;
     applyAttendanceWorkflowUI();
@@ -512,14 +518,30 @@ document.addEventListener('DOMContentLoaded', () => {
   $('shift-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const statusVal = $('shift-status').value;
+    const activeIn = getSavedCheckin();
 
     if (statusVal === 'Absent') {
+      const selectedDate = $('in-date').value;
+      if (!selectedDate) {
+        showToast('Please select In Date first.', true);
+        return;
+      }
+      if (activeIn) {
+        showToast(`You already checked in on ${activeIn.in_date}. Complete or cancel check-in first.`, true);
+        return;
+      }
+      const existing = findSubmittedShiftByDate(selectedDate);
+      if (existing) {
+        showToast(`You have already marked ${existing.status} for ${selectedDate}.`, true);
+        return;
+      }
+
       try {
         await apiFetch('/api/shifts', {
           method: 'POST',
           body: JSON.stringify({
             status: 'Absent',
-            in_date: $('in-date').value,
+            in_date: selectedDate,
             in_time: '',
             out_date: '',
             out_time: ''
@@ -535,12 +557,16 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
-    const activeIn = getSavedCheckin();
     if (!activeIn) {
       const inDate = $('in-date').value;
       const inTime = $('in-time').value;
       if (!inDate || !inTime) {
         showToast('Please enter In Date and In Time first.', true);
+        return;
+      }
+      const existing = findSubmittedShiftByDate(inDate);
+      if (existing) {
+        showToast(`You have already marked ${existing.status} for ${inDate}.`, true);
         return;
       }
       saveCheckin({ in_date: inDate, in_time: inTime });
