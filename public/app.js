@@ -17,13 +17,27 @@ function setAuthToken(t) {
   }
 }
 
-// Hours, Minutes aur Seconds ko saaf dikhane ka helper (e.g., 17h 52m 48s)
+// Hours, Minutes aur Seconds ko saaf dikhane ka helper
 function formatDurationHMS(decimalHours) {
   const totalSeconds = Math.max(0, Math.round((Number(decimalHours) || 0) * 3600));
   const hrs = Math.floor(totalSeconds / 3600);
   const mins = Math.floor((totalSeconds % 3600) / 60);
   const secs = totalSeconds % 60;
   return `${hrs}h ${String(mins).padStart(2, '0')}m ${String(secs).padStart(2, '0')}s`;
+}
+
+// English Voice Error Alert (Text-to-Speech)
+function speakErrorVoice(text) {
+  try {
+    if (!('speechSynthesis' in window)) return;
+    window.speechSynthesis.cancel();
+    const cleanText = String(text || '').replace(/[₹]/g, 'Rupees ').replace(/[^\w\s.,!?()-]/g, ' ');
+    const utter = new SpeechSynthesisUtterance(cleanText);
+    utter.lang = 'en-US';
+    utter.rate = 0.98;
+    utter.pitch = 1.0;
+    window.speechSynthesis.speak(utter);
+  } catch {}
 }
 
 function showToast(msg, isError = false) {
@@ -37,7 +51,51 @@ function showToast(msg, isError = false) {
   toast.style.background = isError ? '#dc2626' : '#111827';
   toast.classList.add('show');
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => toast.classList.remove('show'), 3200);
+  toast._t = setTimeout(() => toast.classList.remove('show'), 4000);
+
+  if (isError) {
+    speakErrorVoice(msg);
+  }
+}
+
+// GPS Helper: Browser/Phone se current coordinates lena
+function getCurrentDeviceGPS() {
+  return new Promise((resolve, reject) => {
+    if (!('geolocation' in navigator)) {
+      reject(new Error('GPS is not supported on this device.'));
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        resolve({
+          lat: Number(pos.coords.latitude.toFixed(6)),
+          lng: Number(pos.coords.longitude.toFixed(6))
+        });
+      },
+      (err) => {
+        if (err && err.code === 1) {
+          reject(new Error('Location permission denied. Please allow GPS location in phone settings.'));
+        } else if (err && err.code === 2) {
+          reject(new Error('GPS signal unavailable. Please turn on device Location and try again.'));
+        } else {
+          reject(new Error('Location request timed out. Please turn on GPS and try again.'));
+        }
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+    );
+  });
+}
+
+function calcDistanceMetersClient(lat1, lon1, lat2, lon2) {
+  const R = 6371000;
+  const toRad = (d) => (d * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+    Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  return R * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
 }
 
 async function apiFetch(url, opts = {}) {
@@ -72,6 +130,8 @@ window.switchAuthTab = function(targetId, btn) {
 
 let currentEmpKey = 'default';
 let cachedEmployeeShifts = [];
+let activeWorkLocation = null;
+
 const getCheckinStorageKey = () => `rms_active_checkin_${currentEmpKey}`;
 
 function getSavedCheckin() {
@@ -254,10 +314,42 @@ async function loadApp(forcedRole = null) {
   }
 }
 
+async function verifyEmployeeWorkLocation() {
+  if (!activeWorkLocation || !activeWorkLocation.enabled) {
+    return { lat: null, lng: null };
+  }
+  const pos = await getCurrentDeviceGPS();
+  const dist = Math.round(
+    calcDistanceMetersClient(activeWorkLocation.lat, activeWorkLocation.lng, pos.lat, pos.lng)
+  );
+  const maxRadius = Number(activeWorkLocation.radius) || 100;
+  if (dist > maxRadius) {
+    throw new Error(`Wrong location! You are ${dist} meters away from the work site. Allowed range is ${maxRadius} meters.`);
+  }
+  return pos;
+}
+
 async function renderEmployee() {
   const data = await apiFetch('/api/shifts');
-  const { profile, shifts, summary } = data;
+  const { profile, shifts, summary, workLocation } = data;
   cachedEmployeeShifts = shifts || [];
+  activeWorkLocation = workLocation || null;
+
+  const gpsBox = $('emp-gps-status');
+  if (gpsBox) {
+    if (activeWorkLocation && activeWorkLocation.enabled) {
+      gpsBox.style.background = '#fef3c7';
+      gpsBox.style.borderColor = '#f59e0b';
+      gpsBox.style.color = '#92400e';
+      gpsBox.textContent = `GPS Lock Active: Attendance allowed only within ${activeWorkLocation.radius}m of Work Site.`;
+    } else {
+      gpsBox.style.background = '#eef2ff';
+      gpsBox.style.borderColor = '#c7d2fe';
+      gpsBox.style.color = '#1e3a8a';
+      gpsBox.textContent = 'GPS Lock: Off (Any location allowed)';
+    }
+  }
+
   if (profile && profile.empId) {
     currentEmpKey = profile.empId;
     applyAttendanceWorkflowUI();
@@ -285,10 +377,25 @@ async function renderEmployee() {
 }
 
 async function renderAdmin() {
-  const [empRes, shiftRes] = await Promise.all([
+  const [empRes, shiftRes, locRes] = await Promise.all([
     apiFetch('/api/admin/employees'),
-    apiFetch('/api/admin/shifts')
+    apiFetch('/api/admin/shifts'),
+    apiFetch('/api/admin/location').catch(() => ({ location: null }))
   ]);
+
+  const loc = locRes.location;
+  if ($('adm-loc-status')) {
+    if (loc && loc.enabled) {
+      $('adm-loc-status').style.color = '#059669';
+      $('adm-loc-status').textContent = `Active: ${loc.lat}, ${loc.lng} (Radius: ${loc.radius}m)`;
+      $('adm-lat').value = loc.lat;
+      $('adm-lng').value = loc.lng;
+      $('adm-radius').value = loc.radius;
+    } else {
+      $('adm-loc-status').style.color = '#dc2626';
+      $('adm-loc-status').textContent = 'GPS Lock is currently OFF. Tap button below at your site to enable.';
+    }
+  }
 
   const employees = empRes.employees || [];
   const shifts = shiftRes.shifts || [];
@@ -378,7 +485,11 @@ window.adminEmpRate = async (id, currentRate) => {
 
 window.adminEmpPass = async (id) => {
   const p = prompt('Enter new password (min 6 chars):', '123456');
-  if (!p || p.length < 6) return;
+  if (!p) return;
+  if (p.length < 6) {
+    showToast('Password must be at least 6 characters.', true);
+    return;
+  }
   try {
     await apiFetch(`/api/admin/employees/${id}/password`, {
       method: 'POST',
@@ -419,16 +530,77 @@ document.addEventListener('DOMContentLoaded', () => {
     showToast('Logged Out');
   };
 
+  // Admin GPS Capture & Save buttons
+  if ($('btn-capture-gps')) {
+    $('btn-capture-gps').onclick = async () => {
+      try {
+        $('btn-capture-gps').textContent = 'Getting GPS location...';
+        const pos = await getCurrentDeviceGPS();
+        $('adm-lat').value = pos.lat;
+        $('adm-lng').value = pos.lng;
+        showToast('Current GPS location captured! Now tap Save Work Location.');
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        $('btn-capture-gps').textContent = 'Use My Current Location (GPS)';
+      }
+    };
+  }
+
+  if ($('btn-save-gps')) {
+    $('btn-save-gps').onclick = async () => {
+      const lat = parseFloat($('adm-lat').value);
+      const lng = parseFloat($('adm-lng').value);
+      const radius = parseInt($('adm-radius').value, 10) || 100;
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+        showToast('Please tap Use My Current Location first to fill latitude and longitude.', true);
+        return;
+      }
+      try {
+        await apiFetch('/api/admin/location', {
+          method: 'POST',
+          body: JSON.stringify({ enabled: true, lat, lng, radius })
+        });
+        showToast(`Work site GPS saved with ${radius} meters range.`);
+        renderAdmin();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    };
+  }
+
+  if ($('btn-disable-gps')) {
+    $('btn-disable-gps').onclick = async () => {
+      try {
+        await apiFetch('/api/admin/location', {
+          method: 'POST',
+          body: JSON.stringify({ enabled: false })
+        });
+        showToast('GPS location lock turned off.');
+        renderAdmin();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    };
+  }
+
   $('form-admin-login').addEventListener('submit', async (e) => {
     e.preventDefault();
     const [emailEl, pinEl] = e.target.querySelectorAll('input');
+    const emailVal = emailEl.value.trim();
+    const pinVal = pinEl.value.trim();
+    if (!emailVal) {
+      showToast('Please enter admin email.', true);
+      return;
+    }
+    if (!pinVal || pinVal.length < 6) {
+      showToast('Please enter your 6-digit admin PIN.', true);
+      return;
+    }
     try {
       const res = await apiFetch('/api/login', {
         method: 'POST',
-        body: JSON.stringify({
-          identifier: emailEl.value.trim(),
-          password: pinEl.value.trim()
-        })
+        body: JSON.stringify({ identifier: emailVal, password: pinVal })
       });
       if (res.token) setAuthToken(res.token);
       showToast('Admin Logged In!');
@@ -441,13 +613,23 @@ document.addEventListener('DOMContentLoaded', () => {
   $('form-emp-login').addEventListener('submit', async (e) => {
     e.preventDefault();
     const [idEl, passEl] = e.target.querySelectorAll('input');
-    currentEmpKey = idEl.value.trim().toLowerCase() || 'default';
+    const idVal = idEl.value.trim();
+    const passVal = passEl.value.trim();
+    if (!idVal) {
+      showToast('Please enter your Employee ID or mobile number.', true);
+      return;
+    }
+    if (!passVal) {
+      showToast('Please enter your password.', true);
+      return;
+    }
+    currentEmpKey = idVal.toLowerCase() || 'default';
     try {
       const res = await apiFetch('/api/login', {
         method: 'POST',
         body: JSON.stringify({
-          identifier: toBackendContact(idEl.value),
-          password: passEl.value.trim()
+          identifier: toBackendContact(idVal),
+          password: passVal
         })
       });
       if (res.token) setAuthToken(res.token);
@@ -469,20 +651,36 @@ document.addEventListener('DOMContentLoaded', () => {
     const ifsc = $('reg-ifsc').value.trim().toUpperCase();
     const password = $('reg-pass').value.trim();
 
+    if (!empId) {
+      showToast('Please enter your Employee ID.', true);
+      return;
+    }
+    if (!rawName) {
+      showToast('Please enter your full name.', true);
+      return;
+    }
     if (!/^\d{10}$/.test(mobile)) {
-      showToast('Please enter a valid 10-digit mobile number', true);
+      showToast('Please enter a valid 10-digit mobile number.', true);
       return;
     }
     if (!/^\d{12}$/.test(aadhaar)) {
-      showToast('Please enter a valid 12-digit Aadhaar number', true);
+      showToast('Please enter a valid 12-digit Aadhaar number.', true);
       return;
     }
     if (!bank) {
-      showToast('Please select a Bank Name', true);
+      showToast('Please select your bank name.', true);
+      return;
+    }
+    if (!acc || acc.length < 6) {
+      showToast('Please enter a valid bank account number.', true);
       return;
     }
     if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc)) {
-      showToast('Please enter a valid 11-character IFSC Code (e.g. SBIN0001234)', true);
+      showToast('Please enter a valid 11-character IFSC Code.', true);
+      return;
+    }
+    if (password.length < 6) {
+      showToast('Password must be at least 6 characters.', true);
       return;
     }
 
@@ -537,6 +735,7 @@ document.addEventListener('DOMContentLoaded', () => {
       }
 
       try {
+        const gps = await verifyEmployeeWorkLocation();
         await apiFetch('/api/shifts', {
           method: 'POST',
           body: JSON.stringify({
@@ -544,7 +743,9 @@ document.addEventListener('DOMContentLoaded', () => {
             in_date: selectedDate,
             in_time: '',
             out_date: '',
-            out_time: ''
+            out_time: '',
+            lat: gps.lat,
+            lng: gps.lng
           })
         });
         showToast('Absent Attendance Submitted.');
@@ -569,16 +770,22 @@ document.addEventListener('DOMContentLoaded', () => {
         showToast(`You have already marked ${existing.status} for ${inDate}.`, true);
         return;
       }
-      saveCheckin({ in_date: inDate, in_time: inTime });
-      userEditedFields.delete('out-date');
-      userEditedFields.delete('out-time');
-      syncRealTimeDateTime(false);
-      applyAttendanceWorkflowUI();
-      showToast('In Date & Time submitted! Out Date is now unlocked.');
+      try {
+        await verifyEmployeeWorkLocation();
+        saveCheckin({ in_date: inDate, in_time: inTime });
+        userEditedFields.delete('out-date');
+        userEditedFields.delete('out-time');
+        syncRealTimeDateTime(false);
+        applyAttendanceWorkflowUI();
+        showToast('In Date & Time submitted! Out Date is now unlocked.');
+      } catch (err) {
+        showToast(err.message, true);
+      }
       return;
     }
 
     try {
+      const gps = await verifyEmployeeWorkLocation();
       await apiFetch('/api/shifts', {
         method: 'POST',
         body: JSON.stringify({
@@ -586,7 +793,9 @@ document.addEventListener('DOMContentLoaded', () => {
           in_date: activeIn.in_date,
           in_time: activeIn.in_time,
           out_date: $('out-date').value,
-          out_time: $('out-time').value
+          out_time: $('out-time').value,
+          lat: gps.lat,
+          lng: gps.lng
         })
       });
       clearCheckin();
