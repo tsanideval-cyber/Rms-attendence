@@ -17,7 +17,6 @@ function setAuthToken(t) {
   }
 }
 
-// Persistent Unique Device ID (1 Phone = 1 Employee Lock)
 function getDeviceId() {
   let did = localStorage.getItem('rms_device_uid');
   if (!did) {
@@ -35,7 +34,6 @@ function formatDurationHMS(decimalHours) {
   return `${hrs}h ${String(mins).padStart(2, '0')}m ${String(secs).padStart(2, '0')}s`;
 }
 
-// English Voice Error Alert (Text-to-Speech)
 function speakErrorVoice(text) {
   try {
     if (!('speechSynthesis' in window)) return;
@@ -67,7 +65,99 @@ function showToast(msg, isError = false) {
   }
 }
 
-// Compress Selfie Photo to lightweight JPEG Data URL
+// Bank-to-IFSC Auto-Fill Map (Full IFSC for centralized banks, 7-char prefix for branch banks)
+const BANK_IFSC_MAP = {
+  'State Bank of India (SBI)': { code: 'SBIN000', full: false },
+  'Punjab National Bank (PNB)': { code: 'PUNB0', full: false },
+  'Bank of Baroda (BOB)': { code: 'BARB0', full: false },
+  'Canara Bank': { code: 'CNRB000', full: false },
+  'Union Bank of India': { code: 'UBIN0', full: false },
+  'Bank of India (BOI)': { code: 'BKID000', full: false },
+  'Indian Bank': { code: 'IDIB000', full: false },
+  'Central Bank of India': { code: 'CBIN028', full: false },
+  'Indian Overseas Bank (IOB)': { code: 'IOBA000', full: false },
+  'UCO Bank': { code: 'UCBA000', full: false },
+  'Bank of Maharashtra': { code: 'MAHB000', full: false },
+  'Punjab & Sind Bank': { code: 'PSIB000', full: false },
+  'HDFC Bank': { code: 'HDFC000', full: false },
+  'ICICI Bank': { code: 'ICIC000', full: false },
+  'Axis Bank': { code: 'UTIB000', full: false },
+  'Kotak Mahindra Bank': { code: 'KKBK000', full: false },
+  'IndusInd Bank': { code: 'INDB000', full: false },
+  'YES Bank': { code: 'YESB000', full: false },
+  'IDFC FIRST Bank': { code: 'IDFB00', full: false },
+  'Federal Bank': { code: 'FDRL000', full: false },
+  'Bandhan Bank': { code: 'BDBL000', full: false },
+  'RBL Bank': { code: 'RATN000', full: false },
+  'South Indian Bank': { code: 'SIBL000', full: false },
+  'Karur Vysya Bank': { code: 'KVBL000', full: false },
+  'Karnataka Bank': { code: 'KARB000', full: false },
+  'City Union Bank': { code: 'CIUB000', full: false },
+  'DCB Bank': { code: 'DCBL000', full: false },
+  'CSB Bank': { code: 'CSBK000', full: false },
+  'Tamilnad Mercantile Bank': { code: 'TMBL000', full: false },
+  'Jammu & Kashmir Bank': { code: 'JAKA0', full: false },
+  'Dhanlaxmi Bank': { code: 'DLXB000', full: false },
+  'Nainital Bank': { code: 'NTBL0', full: false },
+  'India Post Payments Bank (IPPB)': { code: 'IPOS0000001', full: true },
+  'Airtel Payments Bank': { code: 'AIRP0000001', full: true },
+  'Fino Payments Bank': { code: 'FINO0000001', full: true },
+  'Jio Payments Bank': { code: 'JIOP0000001', full: true },
+  'AU Small Finance Bank': { code: 'AUBL000', full: false },
+  'Equitas Small Finance Bank': { code: 'ESFB000', full: false },
+  'Ujjivan Small Finance Bank': { code: 'UJVN000', full: false },
+  'Jana Small Finance Bank': { code: 'JSFB000', full: false },
+  'Utkarsh Small Finance Bank': { code: 'UTKS000', full: false },
+  'ESAF Small Finance Bank': { code: 'ESMF000', full: false },
+  'Suryoday Small Finance Bank': { code: 'SURY000', full: false },
+  'North East Small Finance Bank': { code: 'NESF000', full: false },
+  'Jharkhand Rajya Gramin Bank (JRGB)': { code: 'SBIN0RRJRGB', full: true },
+  'Maharashtra Gramin Bank': { code: 'MAHG000', full: false },
+  'Vidharbha Konkan Gramin Bank': { code: 'BKID0WA', full: false },
+  'Dakshin Bihar Gramin Bank': { code: 'PUNB0MBGB06', full: true },
+  'Uttar Bihar Gramin Bank': { code: 'CBIN0R10001', full: true },
+  'Baroda UP Bank': { code: 'BARB0BUPGBX', full: true },
+  'Aryavart Bank': { code: 'BKID0ARYAGB', full: true },
+  'Prathama UP Gramin Bank': { code: 'PUNB0SUPGB5', full: true },
+  'Bangiya Gramin Vikash Bank': { code: 'PUNB0RRBBGB', full: true },
+  'Paschim Banga Gramin Bank': { code: 'UCBA0RRBPBG', full: true },
+  'Madhya Pradesh Gramin Bank': { code: 'BKID0NAMRGB', full: true },
+  'Chhattisgarh Rajya Gramin Bank': { code: 'SBIN0RRCHGB', full: true },
+  'Odisha Gramya Bank': { code: 'IOBA0ROGB01', full: true },
+  'Karnataka Gramin Bank': { code: 'PKGB001', full: false },
+  'Saraswat Co-operative Bank': { code: 'SRCB000', full: false },
+  'Cosmos Co-operative Bank': { code: 'COSB000', full: false },
+  'District Central Co-operative Bank (DCCB)': { code: '', full: false },
+  'Other Bank': { code: '', full: false }
+};
+
+function autoFillIFSCFromBankAndAccount() {
+  const bankEl = $('reg-bank');
+  const accEl = $('reg-acc');
+  const ifscEl = $('reg-ifsc');
+  const hintEl = $('ifsc-auto-hint');
+  if (!bankEl || !accEl || !ifscEl) return;
+
+  const bankName = bankEl.value;
+  const accVal = accEl.value.trim();
+  const entry = BANK_IFSC_MAP[bankName];
+
+  if (!entry || !entry.code) return;
+
+  // Jab account number type ho ya bank select ho, IFSC auto-fill karein
+  if (accVal.length >= 1) {
+    const current = ifscEl.value.trim().toUpperCase();
+    if (!current || current.length < 11 || !current.startsWith(entry.code.slice(0, 4))) {
+      ifscEl.value = entry.code;
+      if (hintEl) {
+        hintEl.textContent = entry.full
+          ? '(11-char IFSC auto-filled!)'
+          : `(Prefix ${entry.code} auto-filled — enter last ${11 - entry.code.length} branch chars)`;
+      }
+    }
+  }
+}
+
 function compressSelfieFile(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -203,7 +293,6 @@ function getLocalDateTimeStrings() {
   return { dateStr, timeStr };
 }
 
-// Sabhi Date/Time boxes ko 100% Auto-Lock (readonly) rakhna taaki manual edit na ho sake
 function enforceAutoRealTimeLocks() {
   ['in-date', 'in-time', 'out-date', 'out-time'].forEach((id) => {
     const el = $(id);
@@ -336,6 +425,9 @@ function showDashboardView(role) {
   if (role === 'admin') {
     $('employee-dashboard').style.display = 'none';
     $('admin-dashboard').style.display = 'block';
+    const { dateStr } = getLocalDateTimeStrings();
+    if ($('adm-man-in-date') && !$('adm-man-in-date').value) $('adm-man-in-date').value = dateStr;
+    if ($('adm-man-out-date') && !$('adm-man-out-date').value) $('adm-man-out-date').value = dateStr;
   } else {
     $('admin-dashboard').style.display = 'none';
     $('employee-dashboard').style.display = 'block';
@@ -463,7 +555,7 @@ function getShiftFilterQueryString() {
 }
 
 window.viewSelfieModal = (dataUrl) => {
-  if (!dataUrl) {
+  if (!dataUrl || dataUrl === 'ADMIN_MANUAL') {
     showToast('No selfie photo attached for this entry.', true);
     return;
   }
@@ -513,6 +605,18 @@ async function renderAdmin() {
   const employees = empRes.employees || [];
   const shifts = shiftRes.shifts || [];
   const totals = shiftRes.totals || { hours: 0, earnings: 0 };
+
+  // Populate Admin Manual Attendance Employee Dropdown
+  if ($('adm-man-emp')) {
+    const prevVal = $('adm-man-emp').value;
+    $('adm-man-emp').innerHTML =
+      '<option value="">-- Select Employee --</option>' +
+      employees.map((e) => {
+        const info = parseWorkerDetails(e.name);
+        return `<option value="${e.id}">${e.emp_id} - ${info.name} (${formatContact(e.email)})</option>`;
+      }).join('');
+    if (prevVal) $('adm-man-emp').value = prevVal;
+  }
 
   const presentCount = shifts.filter((s) => s.status === 'Present').length;
   const absentCount = shifts.filter((s) => s.status === 'Absent').length;
@@ -611,6 +715,10 @@ async function renderAdmin() {
     const shiftRows = shifts.map((s, idx) => {
       const info = parseWorkerDetails(s.name);
       const stBadge = s.status === 'Present' ? 'badge-ok' : 'badge-bad';
+      const proofHtml = s.selfie === 'ADMIN_MANUAL'
+        ? '<span class="badge-warn">Added by Admin</span>'
+        : (s.selfie ? `<button class="btn-sm" onclick="viewSelfieModal('${s.selfie}')">View Selfie</button>` : '');
+
       return `
         <tr>
           <td>${idx + 1}</td>
@@ -625,8 +733,8 @@ async function renderAdmin() {
           <td>₹${Number(s.rate).toFixed(2)}</td>
           <td style="font-weight:800;">₹${Number(s.earnings).toFixed(2)}</td>
           <td>
-            <div style="display:flex;gap:4px;">
-              ${s.selfie ? `<button class="btn-sm" onclick="viewSelfieModal('${s.selfie}')">View Selfie</button>` : ''}
+            <div style="display:flex;gap:4px;align-items:center;">
+              ${proofHtml}
               <button class="btn-sm" onclick="deleteShift(${s.id})">Delete</button>
             </div>
           </td>
@@ -761,13 +869,79 @@ window.deleteShift = async (id) => {
 document.addEventListener('DOMContentLoaded', () => {
   enforceAutoRealTimeLocks();
 
+  // Auto-fill IFSC on Bank selection or Account Number typing
+  if ($('reg-bank')) {
+    $('reg-bank').addEventListener('change', autoFillIFSCFromBankAndAccount);
+  }
+  if ($('reg-acc')) {
+    $('reg-acc').addEventListener('input', autoFillIFSCFromBankAndAccount);
+  }
+
+  // Admin Manual Attendance Status toggle
+  if ($('adm-man-status')) {
+    $('adm-man-status').addEventListener('change', () => {
+      if ($('adm-man-present-box')) {
+        $('adm-man-present-box').style.display = $('adm-man-status').value === 'Absent' ? 'none' : 'block';
+      }
+    });
+  }
+
+  if ($('admin-manual-form')) {
+    $('admin-manual-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const userId = $('adm-man-emp').value;
+      const status = $('adm-man-status').value;
+      const inDate = $('adm-man-in-date').value;
+      const inTime = $('adm-man-in-time').value;
+      const outDate = $('adm-man-out-date').value;
+      const outTime = $('adm-man-out-time').value;
+
+      if (!userId) {
+        showToast('Please select an employee first.', true);
+        return;
+      }
+      if (!inDate) {
+        showToast('Please select In Date.', true);
+        return;
+      }
+
+      const btn = $('adm-man-submit');
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Saving Attendance...';
+      }
+
+      try {
+        await apiFetch('/api/admin/manual-shift', {
+          method: 'POST',
+          body: JSON.stringify({
+            user_id: userId,
+            status,
+            in_date: inDate,
+            in_time: inTime,
+            out_date: outDate,
+            out_time: outTime
+          })
+        });
+        showToast('Worker attendance saved by Admin!');
+        await renderAdmin();
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = 'Save Worker Attendance';
+        }
+      }
+    });
+  }
+
   if ($('selfie-input')) {
     $('selfie-input').addEventListener('change', async (e) => {
       const file = e.target.files && e.target.files[0];
       if (!file) return;
       try {
         latestSelfieDataUrl = await compressSelfieFile(file);
-        // Selfie lete hi exact real-time capture aur lock
         selfieCapturedStamp = getLocalDateTimeStrings();
         syncRealTimeDateTime();
         if ($('selfie-preview')) {
@@ -930,8 +1104,16 @@ document.addEventListener('DOMContentLoaded', () => {
       showToast('Please enter your full name.', true);
       return;
     }
+    if (!mobile) {
+      showToast('Mobile number is compulsory. Please enter a 10-digit mobile number.', true);
+      return;
+    }
     if (!/^\d{10}$/.test(mobile)) {
       showToast('Please enter a valid 10-digit mobile number.', true);
+      return;
+    }
+    if (!aadhaar) {
+      showToast('Aadhaar number is compulsory. Please enter a 12-digit Aadhaar number.', true);
       return;
     }
     if (!/^\d{12}$/.test(aadhaar)) {
