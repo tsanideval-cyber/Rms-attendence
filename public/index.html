@@ -28,37 +28,37 @@
 
       <!-- Tab 1 (First): Admin Login -->
       <form id="form-admin-login" class="tab-panel" style="display:block;" novalidate>
-        <label>Admin Email</label>
+        <label>Admin Email <span style="color:#dc2626;font-weight:900;">*</span></label>
         <input type="email" value="tsanideval@gmail.com" required />
-        <label>6-digit PIN</label>
+        <label>6-digit PIN <span style="color:#dc2626;font-weight:900;">*</span></label>
         <input type="password" maxlength="6" required placeholder="••••••" />
         <button type="submit" class="btn-primary">Login</button>
       </form>
 
       <!-- Tab 2: Employee Login -->
       <form id="form-emp-login" class="tab-panel" style="display:none;" novalidate>
-        <label>Employee ID or Mobile Number</label>
+        <label>Employee ID or Mobile Number <span style="color:#dc2626;font-weight:900;">*</span></label>
         <input type="text" required placeholder="E1 or 9876543210" />
-        <label>Password</label>
+        <label>Password <span style="color:#dc2626;font-weight:900;">*</span></label>
         <input type="password" required placeholder="••••••" />
         <button type="submit" class="btn-primary">Login</button>
       </form>
 
       <!-- Tab 3: Employee Register -->
       <form id="form-emp-reg" class="tab-panel" style="display:none;" novalidate>
-        <label>Employee ID</label>
+        <label>Employee ID <span style="color:#dc2626;font-weight:900;">*</span></label>
         <input type="text" id="reg-emp-id" required placeholder="E1" />
 
-        <label>Full Name</label>
+        <label>Full Name <span style="color:#dc2626;font-weight:900;">*</span></label>
         <input type="text" id="reg-name" required placeholder="Enter full name" />
 
-        <label>Mobile Number</label>
+        <label>Mobile Number <span style="color:#dc2626;font-weight:900;font-size:14px;">*</span> <span style="color:#dc2626;font-size:11px;">(Compulsory / अनिवार्य)</span></label>
         <input type="tel" id="reg-mobile" pattern="[0-9]{10}" maxlength="10" required placeholder="10-digit mobile number" />
 
-        <label>Aadhaar Number</label>
+        <label>Aadhaar Number <span style="color:#dc2626;font-weight:900;font-size:14px;">*</span> <span style="color:#dc2626;font-size:11px;">(Compulsory / अनिवार्य)</span></label>
         <input type="tel" id="reg-aadhaar" pattern="[0-9]{12}" maxlength="12" required placeholder="12-digit Aadhaar number" />
 
-        <label>Select Bank Name</label>
+        <label>Select Bank Name <span style="color:#dc2626;font-weight:900;">*</span></label>
         <select id="reg-bank" required>
           <option value="">-- Select Bank --</option>
           <optgroup label="Public Sector Banks (सरकारी बैंक)">
@@ -133,13 +133,13 @@
           </optgroup>
         </select>
 
-        <label>Bank Account Number</label>
+        <label>Bank Account Number <span style="color:#dc2626;font-weight:900;">*</span></label>
         <input type="text" id="reg-acc" inputmode="numeric" required placeholder="Enter bank account number" />
 
-        <label>IFSC Code</label>
+        <label>IFSC Code <span style="color:#dc2626;font-weight:900;">*</span> <span id="ifsc-auto-hint" style="color:#059669;font-size:11px;">(Auto-fills on Bank & Account input)</span></label>
         <input type="text" id="reg-ifsc" maxlength="11" style="text-transform:uppercase;" required placeholder="e.g. SBIN0001234" />
 
-        <label>Password (min 6 characters)</label>
+        <label>Password (min 6 characters) <span style="color:#dc2626;font-weight:900;">*</span></label>
         <input type="password" id="reg-pass" minlength="6" required placeholder="••••••" />
 
         <button type="submit" class="btn-primary">Register</button>
@@ -214,6 +214,43 @@
         <div class="card stat-card"><div class="stat-label">Total Absent Days</div><div id="adm-absent" class="stat-val">0</div></div>
         <div class="card stat-card"><div class="stat-label">Total Working Hours</div><div id="adm-hours" class="stat-val">0h 00m 00s</div></div>
         <div class="card stat-card"><div class="stat-label">Total Payable Earnings</div><div id="adm-earnings" class="stat-val">₹0.00</div></div>
+      </div>
+
+      <!-- Admin Manual Attendance (For Workers Without Phone) -->
+      <div class="card">
+        <h3>Manual Attendance (For Workers Without Phone)</h3>
+        <form id="admin-manual-form" novalidate>
+          <label>Select Employee <span style="color:#dc2626;font-weight:900;">*</span></label>
+          <select id="adm-man-emp" required>
+            <option value="">-- Select Employee --</option>
+          </select>
+
+          <label>Status</label>
+          <select id="adm-man-status">
+            <option value="Present">Present</option>
+            <option value="Absent">Absent</option>
+          </select>
+
+          <label>In Date</label>
+          <input type="date" id="adm-man-in-date" required />
+
+          <div id="adm-man-present-box">
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <div>
+                <label>In Time</label>
+                <input type="time" id="adm-man-in-time" value="08:00:00" step="1" />
+              </div>
+              <div>
+                <label>Out Date</label>
+                <input type="date" id="adm-man-out-date" />
+              </div>
+            </div>
+            <label>Out Time</label>
+            <input type="time" id="adm-man-out-time" value="20:00:00" step="1" />
+          </div>
+
+          <button type="submit" id="adm-man-submit" class="btn-primary">Save Worker Attendance</button>
+        </form>
       </div>
 
       <!-- Work Site GPS Geofencing Setup -->
