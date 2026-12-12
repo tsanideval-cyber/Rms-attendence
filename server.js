@@ -283,9 +283,16 @@ app.post('/api/register', wrap(async (req, res) => {
   const password = String(req.body.password || '');
   const deviceId = String(req.body.deviceId || '').trim();
 
-  if (!empId || !name || !/^\S+@\S+\.\S+$/.test(email)) {
+  if (!empId || !name || !/^\d{10}@rms\.local$/.test(email)) {
     return res.status(400).json({
-      error: 'Employee ID, name and valid mobile number are required'
+      error: 'Employee ID, full name and mandatory 10-digit mobile number are required'
+    });
+  }
+
+  const aadhaarMatch = name.match(/AADHAAR:(\d{12})/);
+  if (!aadhaarMatch) {
+    return res.status(400).json({
+      error: 'Mandatory 12-digit Aadhaar number is required'
     });
   }
 
@@ -358,7 +365,6 @@ app.post('/api/login', wrap(async (req, res) => {
     return res.status(401).json({ error: 'Invalid employee ID or password' });
   }
 
-  // Device ID Lock Check
   if (deviceId) {
     if (u.device_id && u.device_id !== deviceId) {
       return res.status(403).json({
@@ -439,7 +445,6 @@ app.post('/api/shifts', auth, employeeOnly, wrap(async (req, res) => {
     });
   }
 
-  // GPS Geofencing Check
   const workLoc = await getWorkLocation();
   if (workLoc && workLoc.enabled) {
     const empLat = Number(req.body.lat);
@@ -512,6 +517,58 @@ app.post('/api/shifts', auth, employeeOnly, wrap(async (req, res) => {
 
 // ---- Admin routes ----
 const admin = [auth, adminOnly];
+
+// Admin Manual Attendance (For Workers Without Phone)
+app.post('/api/admin/manual-shift', ...admin, wrap(async (req, res) => {
+  const userId = Number(req.body.user_id);
+  if (!userId) {
+    return res.status(400).json({ error: 'Please select an employee first' });
+  }
+
+  const [u] = await db.all('SELECT * FROM users WHERE id = ?', [userId]);
+  if (!u) {
+    return res.status(404).json({ error: 'Employee not found' });
+  }
+
+  const emp = fixUser(u);
+  const c = calcShift(req.body, emp.rate);
+  if (c.error) {
+    return res.status(400).json({ error: c.error });
+  }
+
+  const dup = await db.all(
+    'SELECT id, status FROM shifts WHERE user_id = ? AND in_date = ?',
+    [emp.id, c.in_date]
+  );
+
+  if (dup.length) {
+    return res.status(409).json({
+      error: `Attendance (${dup[0].status}) already exists for ${emp.emp_id} on ${c.in_date}.`
+    });
+  }
+
+  await db.run(
+    `INSERT INTO shifts
+      (user_id, in_date, in_time, out_date, out_time, status,
+       hours, rate, earnings, selfie, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      emp.id,
+      c.in_date,
+      c.in_time,
+      c.out_date,
+      c.out_time,
+      c.status,
+      c.hours,
+      Number(emp.rate) || DEFAULT_RATE,
+      c.earnings,
+      'ADMIN_MANUAL',
+      new Date().toISOString()
+    ]
+  );
+
+  res.json({ ok: true });
+}));
 
 app.get('/api/admin/location', ...admin, wrap(async (req, res) => {
   res.json({ location: await getWorkLocation() });
