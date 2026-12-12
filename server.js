@@ -12,7 +12,6 @@ const SECRET = process.env.JWT_SECRET || 'rms-attendance-change-this-secret';
 const PROD = process.env.NODE_ENV === 'production' || !!process.env.RENDER;
 const DEFAULT_RATE = 58.33;
 
-// ---- PostgreSQL configuration ----
 if (!process.env.DATABASE_URL) {
   console.error('DATABASE_URL environment variable is required.');
   process.exit(1);
@@ -40,10 +39,10 @@ const db = {
 
 const app = express();
 app.set('trust proxy', 1);
-app.use(express.json());
+app.use(express.json({ limit: '5mb' }));
 app.use(cookieParser());
 
-// ---- Database initialization ----
+// ---- Database initialization & safe migrations ----
 async function initDb() {
   await db.run(`CREATE TABLE IF NOT EXISTS users (
     id SERIAL PRIMARY KEY,
@@ -53,6 +52,8 @@ async function initDb() {
     pass_hash TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'Pending Approval',
     rate NUMERIC(10,2) NOT NULL DEFAULT ${DEFAULT_RATE},
+    advance NUMERIC(10,2) NOT NULL DEFAULT 0,
+    device_id TEXT DEFAULT '',
     created_at TEXT NOT NULL
   )`);
 
@@ -67,6 +68,7 @@ async function initDb() {
     hours NUMERIC(10,4) NOT NULL DEFAULT 0,
     rate NUMERIC(10,2) NOT NULL DEFAULT 0,
     earnings NUMERIC(10,2) NOT NULL DEFAULT 0,
+    selfie TEXT DEFAULT '',
     created_at TEXT NOT NULL,
     UNIQUE (user_id, in_date)
   )`);
@@ -77,6 +79,9 @@ async function initDb() {
   )`);
 
   await db.run(`ALTER TABLE shifts ALTER COLUMN hours TYPE NUMERIC(10,4)`).catch(() => {});
+  await db.run(`ALTER TABLE users ADD COLUMN IF NOT EXISTS advance NUMERIC(10,2) NOT NULL DEFAULT 0`).catch(() => {});
+  await db.run(`ALTER TABLE users ADD COLUMN IF NOT EXISTS device_id TEXT DEFAULT ''`).catch(() => {});
+  await db.run(`ALTER TABLE shifts ADD COLUMN IF NOT EXISTS selfie TEXT DEFAULT ''`).catch(() => {});
 }
 
 // ---- Helpers ----
@@ -101,7 +106,6 @@ const ts = (d, t) => {
   return Date.UTC(y, m - 1, da, h, mi, s || 0);
 };
 
-// Haversine formula: do GPS points ke beech ki doori (meters mein)
 function getDistanceMeters(lat1, lon1, lat2, lon2) {
   const R = 6371000;
   const toRad = deg => (deg * Math.PI) / 180;
@@ -124,13 +128,19 @@ async function getWorkLocation() {
   }
 }
 
-const fixUser = u => u && { ...u, rate: Number(u.rate || DEFAULT_RATE) };
+const fixUser = u => u && {
+  ...u,
+  rate: Number(u.rate || DEFAULT_RATE),
+  advance: Number(u.advance || 0),
+  device_id: u.device_id || ''
+};
 
 const fixShift = s => ({
   ...s,
   hours: Number(s.hours || 0),
   rate: Number(s.rate || 0),
-  earnings: Number(s.earnings || 0)
+  earnings: Number(s.earnings || 0),
+  selfie: s.selfie || ''
 });
 
 const lc = s => String(s || '').trim().toLowerCase();
@@ -191,14 +201,18 @@ function calcShift(b, rate) {
   };
 }
 
-function summarize(shifts) {
+function summarize(shifts, advance = 0) {
   const present = shifts.filter(s => s.status === 'Present');
+  const gross = r2(shifts.reduce((a, s) => a + s.earnings, 0));
+  const adv = r2(advance);
 
   return {
     present: present.length,
     absent: shifts.filter(s => s.status === 'Absent').length,
     hours: r4(present.reduce((a, s) => a + s.hours, 0)),
-    earnings: r2(shifts.reduce((a, s) => a + s.earnings, 0))
+    earnings: gross,
+    advance: adv,
+    netPayable: r2(Math.max(0, gross - adv))
   };
 }
 
@@ -267,6 +281,7 @@ app.post('/api/register', wrap(async (req, res) => {
   const name = String(req.body.name || '').trim();
   const email = lc(req.body.email);
   const password = String(req.body.password || '');
+  const deviceId = String(req.body.deviceId || '').trim();
 
   if (!empId || !name || !/^\S+@\S+\.\S+$/.test(email)) {
     return res.status(400).json({
@@ -299,8 +314,8 @@ app.post('/api/register', wrap(async (req, res) => {
 
   await db.run(
     `INSERT INTO users
-      (emp_id, name, email, pass_hash, status, rate, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      (emp_id, name, email, pass_hash, status, rate, advance, device_id, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       empId,
       name,
@@ -308,6 +323,8 @@ app.post('/api/register', wrap(async (req, res) => {
       bcrypt.hashSync(password, 10),
       'Pending Approval',
       DEFAULT_RATE,
+      0,
+      deviceId,
       new Date().toISOString()
     ]
   );
@@ -321,6 +338,7 @@ app.post('/api/register', wrap(async (req, res) => {
 app.post('/api/login', wrap(async (req, res) => {
   const id = lc(req.body.identifier);
   const password = String(req.body.password || '');
+  const deviceId = String(req.body.deviceId || '').trim();
 
   if (id === ADMIN_EMAIL) {
     if (password !== ADMIN_PASS) {
@@ -340,7 +358,19 @@ app.post('/api/login', wrap(async (req, res) => {
     return res.status(401).json({ error: 'Invalid employee ID or password' });
   }
 
-  const token = issueAuth(res, { role: 'employee', uid: u.id });
+  // Device ID Lock Check
+  if (deviceId) {
+    if (u.device_id && u.device_id !== deviceId) {
+      return res.status(403).json({
+        error: 'Device locked! This account is bound to another phone. Contact Admin to unlock.'
+      });
+    }
+    if (!u.device_id) {
+      await db.run('UPDATE users SET device_id = ? WHERE id = ?', [deviceId, u.id]);
+    }
+  }
+
+  const token = issueAuth(res, { role: 'employee', uid: u.id, deviceId });
   res.json({ ok: true, role: 'employee', token });
 }));
 
@@ -356,7 +386,8 @@ const profile = u => ({
   name: u.name,
   email: u.email,
   status: u.status,
-  rate: u.rate
+  rate: u.rate,
+  advance: u.advance
 });
 
 app.get('/api/me', auth, wrap(async (req, res) => {
@@ -389,7 +420,7 @@ app.get('/api/shifts', auth, employeeOnly, wrap(async (req, res) => {
   res.json({
     profile: profile(req.user),
     shifts,
-    summary: summarize(shifts),
+    summary: summarize(shifts, req.user.advance),
     workLocation
   });
 }));
@@ -401,7 +432,14 @@ app.post('/api/shifts', auth, employeeOnly, wrap(async (req, res) => {
     });
   }
 
-  // GPS Geofencing Check (jab Admin ne work location set ki ho)
+  const reqDevice = String(req.body.deviceId || '').trim();
+  if (req.user.device_id && reqDevice && req.user.device_id !== reqDevice) {
+    return res.status(403).json({
+      error: 'Unauthorized phone! You can only submit attendance from your registered device.'
+    });
+  }
+
+  // GPS Geofencing Check
   const workLoc = await getWorkLocation();
   if (workLoc && workLoc.enabled) {
     const empLat = Number(req.body.lat);
@@ -426,6 +464,15 @@ app.post('/api/shifts', auth, employeeOnly, wrap(async (req, res) => {
     return res.status(400).json({ error: c.error });
   }
 
+  if (c.status === 'Present') {
+    const selfieData = String(req.body.selfie || '').trim();
+    if (!selfieData.startsWith('data:image/')) {
+      return res.status(400).json({
+        error: 'Live selfie photo is required to mark Present attendance.'
+      });
+    }
+  }
+
   const dup = await db.all(
     'SELECT id, status FROM shifts WHERE user_id = ? AND in_date = ?',
     [req.user.id, c.in_date]
@@ -438,11 +485,13 @@ app.post('/api/shifts', auth, employeeOnly, wrap(async (req, res) => {
     });
   }
 
+  const selfieSafe = c.status === 'Present' ? String(req.body.selfie || '').slice(0, 600000) : '';
+
   await db.run(
     `INSERT INTO shifts
       (user_id, in_date, in_time, out_date, out_time, status,
-       hours, rate, earnings, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       hours, rate, earnings, selfie, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       req.user.id,
       c.in_date,
@@ -453,6 +502,7 @@ app.post('/api/shifts', auth, employeeOnly, wrap(async (req, res) => {
       c.hours,
       Number(req.user.rate) || DEFAULT_RATE,
       c.earnings,
+      selfieSafe,
       new Date().toISOString()
     ]
   );
@@ -499,7 +549,7 @@ app.post('/api/admin/location', ...admin, wrap(async (req, res) => {
 app.get('/api/admin/employees', ...admin, wrap(async (req, res) => {
   const rows = (
     await db.all(
-      'SELECT id, emp_id, name, email, status, rate FROM users ORDER BY created_at DESC'
+      'SELECT id, emp_id, name, email, status, rate, advance, device_id FROM users ORDER BY created_at DESC'
     )
   ).map(fixUser);
 
@@ -533,6 +583,28 @@ app.post('/api/admin/employees/:id/rate', ...admin, wrap(async (req, res) => {
     [rate, req.params.id]
   );
 
+  res.json({ ok: true });
+}));
+
+app.post('/api/admin/employees/:id/advance', ...admin, wrap(async (req, res) => {
+  const mode = req.body.mode || 'add';
+  const amt = r2(req.body.amount);
+
+  if (!(amt >= 0) || amt > 1000000) {
+    return res.status(400).json({ error: 'Invalid advance amount' });
+  }
+
+  if (mode === 'set') {
+    await db.run('UPDATE users SET advance = ? WHERE id = ?', [amt, req.params.id]);
+  } else {
+    await db.run('UPDATE users SET advance = COALESCE(advance, 0) + ? WHERE id = ?', [amt, req.params.id]);
+  }
+
+  res.json({ ok: true });
+}));
+
+app.post('/api/admin/employees/:id/unlock-device', ...admin, wrap(async (req, res) => {
+  await db.run("UPDATE users SET device_id = '' WHERE id = ?", [req.params.id]);
   res.json({ ok: true });
 }));
 
