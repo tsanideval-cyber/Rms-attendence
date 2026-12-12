@@ -151,9 +151,11 @@
       <div class="grid-2">
         <div class="card stat-card"><div class="stat-label">Total Present Days</div><div id="emp-present" class="stat-val">0</div></div>
         <div class="card stat-card"><div class="stat-label">Total Absent Days</div><div id="emp-absent" class="stat-val">0</div></div>
-        <div class="card stat-card"><div class="stat-label">Total Working Hours</div><div id="emp-hours" class="stat-val">0.00</div></div>
-        <div class="card stat-card"><div class="stat-label">Total Payable Earnings</div><div id="emp-earnings" class="stat-val">₹0.00</div></div>
+        <div class="card stat-card"><div class="stat-label">Total Working Hours</div><div id="emp-hours" class="stat-val">0h 00m 00s</div></div>
+        <div class="card stat-card"><div class="stat-label">Net Payable (After Advance)</div><div id="emp-earnings" class="stat-val">₹0.00</div></div>
       </div>
+
+      <div id="emp-advance-note" style="font-size:12px;font-weight:700;color:#1e1b4b;background:#fef3c7;border:1px solid #f59e0b;padding:8px 12px;border-radius:10px;margin-bottom:14px;display:none;"></div>
 
       <div class="card">
         <h3>Add attendance</h3>
@@ -174,6 +176,13 @@
           <div id="present-fields">
             <label>In Time</label>
             <input type="time" id="in-time" />
+
+            <!-- Live Selfie Verification Box -->
+            <div style="margin-top:10px;padding:10px;border:1.5px dashed #4f46e5;border-radius:10px;background:#f8fafc;">
+              <label style="margin-top:0;">Live Selfie Verification (Required for Present)</label>
+              <input type="file" id="selfie-input" accept="image/*" capture="user" />
+              <img id="selfie-preview" alt="Selfie Preview" style="display:none;width:78px;height:78px;object-fit:cover;border-radius:10px;margin-top:8px;border:2px solid #16a34a;" />
+            </div>
 
             <div id="out-fields-box">
               <label>Out Date <span id="out-lock-tag" style="color:#dc2626;font-size:11px;">(Locked until In Date submitted)</span></label>
@@ -203,7 +212,7 @@
       <div class="grid-2">
         <div class="card stat-card"><div class="stat-label">Total Present Days</div><div id="adm-present" class="stat-val">0</div></div>
         <div class="card stat-card"><div class="stat-label">Total Absent Days</div><div id="adm-absent" class="stat-val">0</div></div>
-        <div class="card stat-card"><div class="stat-label">Total Working Hours</div><div id="adm-hours" class="stat-val">0.00</div></div>
+        <div class="card stat-card"><div class="stat-label">Total Working Hours</div><div id="adm-hours" class="stat-val">0h 00m 00s</div></div>
         <div class="card stat-card"><div class="stat-label">Total Payable Earnings</div><div id="adm-earnings" class="stat-val">₹0.00</div></div>
       </div>
 
@@ -230,16 +239,33 @@
         </div>
       </div>
 
+      <!-- Excel-Style Employees Sheet -->
       <div class="card">
-        <h3>Employees</h3>
+        <h3>Employees Excel Sheet</h3>
         <div id="admin-employees"></div>
       </div>
 
+      <!-- Excel-Style Attendance & Payroll Sheet with Filters -->
       <div class="card">
-        <h3>Attendance log</h3>
+        <h3>Attendance & Payroll Excel Sheet</h3>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:10px;">
+          <div>
+            <label style="margin-top:0;">Search Name / ID</label>
+            <input type="text" id="flt-q" placeholder="e.g. E1 or Sunny" />
+          </div>
+          <div>
+            <label style="margin-top:0;">From Date</label>
+            <input type="date" id="flt-from" />
+          </div>
+          <div>
+            <label style="margin-top:0;">To Date</label>
+            <input type="date" id="flt-to" />
+          </div>
+        </div>
         <div class="pill-row">
-          <button type="button" id="btn-payroll-csv" class="btn-pill-blue">Payroll CSV</button>
-          <button type="button" id="btn-detailed-csv" class="btn-pill-white">Detailed CSV</button>
+          <button type="button" id="btn-apply-filter" class="btn-pill-blue">Filter Sheet</button>
+          <button type="button" id="btn-reset-filter" class="btn-pill-white">Reset</button>
+          <button type="button" id="btn-payroll-csv" class="btn-pill-blue">Download CSV</button>
         </div>
         <div id="admin-shifts"></div>
       </div>
