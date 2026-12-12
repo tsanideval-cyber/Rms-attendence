@@ -71,7 +71,11 @@ async function initDb() {
     UNIQUE (user_id, in_date)
   )`);
 
-  // Purane decimal(10,2) hours column ko seconds accuracy ke liye NUMERIC(10,4) mein upgrade karein
+  await db.run(`CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  )`);
+
   await db.run(`ALTER TABLE shifts ALTER COLUMN hours TYPE NUMERIC(10,4)`).catch(() => {});
 }
 
@@ -96,6 +100,29 @@ const ts = (d, t) => {
   const [h, mi, s] = normTime(t).split(':').map(Number);
   return Date.UTC(y, m - 1, da, h, mi, s || 0);
 };
+
+// Haversine formula: do GPS points ke beech ki doori (meters mein)
+function getDistanceMeters(lat1, lon1, lat2, lon2) {
+  const R = 6371000;
+  const toRad = deg => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+    Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  return R * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+}
+
+async function getWorkLocation() {
+  const rows = await db.all('SELECT value FROM settings WHERE key = ?', ['work_location']);
+  if (!rows.length) return null;
+  try {
+    return JSON.parse(rows[0].value);
+  } catch {
+    return null;
+  }
+}
 
 const fixUser = u => u && { ...u, rate: Number(u.rate || DEFAULT_RATE) };
 
@@ -147,7 +174,7 @@ function calcShift(b, rate) {
   const diff = ts(b.out_date, outT) - ts(b.in_date, inT);
 
   if (!(diff > 0)) {
-    return { error: 'Out date/time must be after In date/time' };
+    return { error: 'Out date and time must be after In date and time' };
   }
 
   const exactHours = diff / 3600000;
@@ -297,7 +324,7 @@ app.post('/api/login', wrap(async (req, res) => {
 
   if (id === ADMIN_EMAIL) {
     if (password !== ADMIN_PASS) {
-      return res.status(401).json({ error: 'Invalid credentials' });
+      return res.status(401).json({ error: 'Invalid admin email or PIN' });
     }
 
     const token = issueAuth(res, { role: 'admin', email: ADMIN_EMAIL });
@@ -310,7 +337,7 @@ app.post('/api/login', wrap(async (req, res) => {
   );
 
   if (!u || !bcrypt.compareSync(password, u.pass_hash)) {
-    return res.status(401).json({ error: 'Invalid credentials' });
+    return res.status(401).json({ error: 'Invalid employee ID or password' });
   }
 
   const token = issueAuth(res, { role: 'employee', uid: u.id });
@@ -357,10 +384,13 @@ app.get('/api/shifts', auth, employeeOnly, wrap(async (req, res) => {
     )
   ).map(fixShift);
 
+  const workLocation = await getWorkLocation();
+
   res.json({
     profile: profile(req.user),
     shifts,
-    summary: summarize(shifts)
+    summary: summarize(shifts),
+    workLocation
   });
 }));
 
@@ -369,6 +399,25 @@ app.post('/api/shifts', auth, employeeOnly, wrap(async (req, res) => {
     return res.status(403).json({
       error: 'Your account is not approved by Admin yet'
     });
+  }
+
+  // GPS Geofencing Check (jab Admin ne work location set ki ho)
+  const workLoc = await getWorkLocation();
+  if (workLoc && workLoc.enabled) {
+    const empLat = Number(req.body.lat);
+    const empLng = Number(req.body.lng);
+    if (!Number.isFinite(empLat) || !Number.isFinite(empLng)) {
+      return res.status(400).json({
+        error: 'GPS location is required. Please enable location permission and try again.'
+      });
+    }
+    const dist = Math.round(getDistanceMeters(workLoc.lat, workLoc.lng, empLat, empLng));
+    const maxRadius = Number(workLoc.radius) || 100;
+    if (dist > maxRadius) {
+      return res.status(403).json({
+        error: `Wrong location! You are ${dist} meters away from the work site. Allowed range is ${maxRadius} meters.`
+      });
+    }
   }
 
   const c = calcShift(req.body, req.user.rate);
@@ -413,6 +462,39 @@ app.post('/api/shifts', auth, employeeOnly, wrap(async (req, res) => {
 
 // ---- Admin routes ----
 const admin = [auth, adminOnly];
+
+app.get('/api/admin/location', ...admin, wrap(async (req, res) => {
+  res.json({ location: await getWorkLocation() });
+}));
+
+app.post('/api/admin/location', ...admin, wrap(async (req, res) => {
+  const enabled = Boolean(req.body.enabled);
+  if (!enabled) {
+    await db.run(
+      `INSERT INTO settings (key, value) VALUES ('work_location', ?)
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+      [JSON.stringify({ enabled: false })]
+    );
+    return res.json({ ok: true, location: { enabled: false } });
+  }
+
+  const lat = Number(req.body.lat);
+  const lng = Number(req.body.lng);
+  const radius = Math.max(20, Math.min(5000, Number(req.body.radius) || 100));
+
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+    return res.status(400).json({ error: 'Please capture or enter valid GPS latitude and longitude' });
+  }
+
+  const locObj = { enabled: true, lat, lng, radius };
+  await db.run(
+    `INSERT INTO settings (key, value) VALUES ('work_location', ?)
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+    [JSON.stringify(locObj)]
+  );
+
+  res.json({ ok: true, location: locObj });
+}));
 
 app.get('/api/admin/employees', ...admin, wrap(async (req, res) => {
   const rows = (
