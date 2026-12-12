@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "com.onrender.rms_attendence.twa",
+        "sha256_cert_fingerprints": ["28:35:C5:D1:68:F8:E8:1B:8C:5F:09:AD:CD:01:B2:5F:E8:A1:6D:14:68:13:3B:6C:B7:7F:0E:99:83:11:9B:AB"]
+      }
+    }]
