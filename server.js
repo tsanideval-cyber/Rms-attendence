@@ -378,13 +378,14 @@ app.post('/api/shifts', auth, employeeOnly, wrap(async (req, res) => {
   }
 
   const dup = await db.all(
-    'SELECT id FROM shifts WHERE user_id = ? AND in_date = ?',
+    'SELECT id, status FROM shifts WHERE user_id = ? AND in_date = ?',
     [req.user.id, c.in_date]
   );
 
   if (dup.length) {
+    const existingStatus = dup[0].status;
     return res.status(409).json({
-      error: 'Attendance already submitted for this In Date'
+      error: `Attendance (${existingStatus}) is already marked for ${c.in_date}. You cannot submit ${c.status} on the same date.`
     });
   }
 
