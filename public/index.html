@@ -6,7 +6,7 @@
   <title>RMS Attendance</title>
   <link rel="manifest" href="/manifest.json" />
   <meta name="theme-color" content="#0f766e" />
-  <link rel="apple-touch-icon" href="/icon-192.png" />
+  <link rel="apple-touch-icon" href="/1796685978253.png" />
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
@@ -27,7 +27,7 @@
       </div>
 
       <!-- Tab 1 (First): Admin Login -->
-      <form id="form-admin-login" class="tab-panel" style="display:block;">
+      <form id="form-admin-login" class="tab-panel" style="display:block;" novalidate>
         <label>Admin Email</label>
         <input type="email" value="tsanideval@gmail.com" required />
         <label>6-digit PIN</label>
@@ -36,7 +36,7 @@
       </form>
 
       <!-- Tab 2: Employee Login -->
-      <form id="form-emp-login" class="tab-panel" style="display:none;">
+      <form id="form-emp-login" class="tab-panel" style="display:none;" novalidate>
         <label>Employee ID or Mobile Number</label>
         <input type="text" required placeholder="E1 or 9876543210" />
         <label>Password</label>
@@ -45,7 +45,7 @@
       </form>
 
       <!-- Tab 3: Employee Register -->
-      <form id="form-emp-reg" class="tab-panel" style="display:none;">
+      <form id="form-emp-reg" class="tab-panel" style="display:none;" novalidate>
         <label>Employee ID</label>
         <input type="text" id="reg-emp-id" required placeholder="E1" />
 
@@ -157,8 +157,11 @@
 
       <div class="card">
         <h3>Add attendance</h3>
+        <div id="emp-gps-status" style="font-size:12px;font-weight:700;color:#1e3a8a;background:#eef2ff;border:1px solid #c7d2fe;padding:8px 11px;border-radius:9px;margin-bottom:10px;">
+          Checking work site GPS rule...
+        </div>
         <div id="checkin-banner" style="display:none;background:#ecfdf5;border:1px solid #10b981;color:#065f46;padding:10px 12px;border-radius:10px;font-size:12.5px;font-weight:700;margin-bottom:12px;"></div>
-        <form id="shift-form">
+        <form id="shift-form" novalidate>
           <label>Status</label>
           <select id="shift-status">
             <option value="Present">Present</option>
@@ -202,6 +205,29 @@
         <div class="card stat-card"><div class="stat-label">Total Absent Days</div><div id="adm-absent" class="stat-val">0</div></div>
         <div class="card stat-card"><div class="stat-label">Total Working Hours</div><div id="adm-hours" class="stat-val">0.00</div></div>
         <div class="card stat-card"><div class="stat-label">Total Payable Earnings</div><div id="adm-earnings" class="stat-val">₹0.00</div></div>
+      </div>
+
+      <!-- Work Site GPS Geofencing Setup -->
+      <div class="card">
+        <h3>Work Site GPS Location</h3>
+        <div id="adm-loc-status" style="font-size:12px;color:#3730a3;font-weight:700;margin-bottom:8px;">Loading location settings...</div>
+        <button type="button" id="btn-capture-gps" class="btn-pill-blue" style="width:100%;padding:10px;margin-bottom:8px;">Use My Current Location (GPS)</button>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <div>
+            <label>Latitude</label>
+            <input type="text" id="adm-lat" placeholder="e.g. 16.7050" />
+          </div>
+          <div>
+            <label>Longitude</label>
+            <input type="text" id="adm-lng" placeholder="e.g. 74.2433" />
+          </div>
+        </div>
+        <label>Allowed Radius (Meters)</label>
+        <input type="number" id="adm-radius" value="100" min="20" max="5000" placeholder="100" />
+        <div style="display:flex;gap:8px;margin-top:12px;">
+          <button type="button" id="btn-save-gps" class="btn-primary" style="margin-top:0;flex:2;">Save Work Location</button>
+          <button type="button" id="btn-disable-gps" class="btn-sm" style="flex:1;">Turn Off GPS</button>
+        </div>
       </div>
 
       <div class="card">
