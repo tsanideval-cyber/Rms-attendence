@@ -164,6 +164,7 @@ let currentEmpKey = 'default';
 let cachedEmployeeShifts = [];
 let activeWorkLocation = null;
 let latestSelfieDataUrl = '';
+let isSubmittingShift = false;
 
 const getCheckinStorageKey = () => `rms_active_checkin_${currentEmpKey}`;
 
@@ -208,7 +209,19 @@ function enableSecondsOnTimeInputs() {
   });
 }
 
+// Button state helper: har click aur stage par rang aur text badalna
+function setSubmitButtonState(text, bgGradient, disabled = false) {
+  const btn = $('shift-submit-btn');
+  if (!btn) return;
+  btn.textContent = text;
+  btn.style.background = bgGradient;
+  btn.disabled = disabled;
+  btn.style.opacity = disabled ? '0.8' : '1';
+  btn.style.cursor = disabled ? 'wait' : 'pointer';
+}
+
 function applyAttendanceWorkflowUI() {
+  if (isSubmittingShift) return;
   const statusVal = $('shift-status') ? $('shift-status').value : 'Present';
   const activeIn = getSavedCheckin();
 
@@ -217,7 +230,7 @@ function applyAttendanceWorkflowUI() {
     $('checkin-banner').style.display = 'none';
     $('cancel-checkin-btn').style.display = 'none';
     $('in-date').disabled = false;
-    $('shift-submit-btn').textContent = 'Submit Absent';
+    setSubmitButtonState('Submit Absent', 'linear-gradient(135deg, #dc2626 0%, #e11d48 100%)', false);
     return;
   }
 
@@ -232,10 +245,10 @@ function applyAttendanceWorkflowUI() {
     $('out-time').disabled = true;
     $('out-fields-box').style.opacity = '0.55';
     $('out-lock-tag').textContent = '(Locked — Submit In Date first)';
-    $('shift-submit-btn').textContent = 'Submit In Date & Time';
+    setSubmitButtonState('Submit In Date & Time', 'linear-gradient(135deg, #2563eb 0%, #4f46e5 50%, #7c3aed 100%)', false);
   } else {
     $('checkin-banner').style.display = 'block';
-    $('checkin-banner').textContent = `Checked In: ${activeIn.in_date} at ${activeIn.in_time} — Now submit Out Date & Time`;
+    $('checkin-banner').textContent = `✓ Checked In: ${activeIn.in_date} at ${activeIn.in_time} — Now submit Out Date & Time`;
     $('cancel-checkin-btn').style.display = 'block';
 
     $('in-date').value = activeIn.in_date;
@@ -253,7 +266,7 @@ function applyAttendanceWorkflowUI() {
     $('out-time').disabled = false;
     $('out-fields-box').style.opacity = '1';
     $('out-lock-tag').textContent = '(Unlocked — Ready to Submit)';
-    $('shift-submit-btn').textContent = 'Submit Out & Complete';
+    setSubmitButtonState('✓ In-Time Saved! Now Submit Out & Complete', 'linear-gradient(135deg, #059669 0%, #10b981 100%)', false);
   }
 }
 
@@ -500,7 +513,6 @@ async function renderAdmin() {
   $('adm-hours').textContent = formatDurationHMS(totals.hours);
   $('adm-earnings').textContent = `₹${Number(totals.earnings).toFixed(2)}`;
 
-  // Excel-Style Employees Sheet
   if (employees.length) {
     let totalGrossAll = 0;
     let totalAdvAll = 0;
@@ -585,7 +597,6 @@ async function renderAdmin() {
     $('admin-employees').innerHTML = '<p style="color:#6b7280;font-size:13px;">No employees registered yet.</p>';
   }
 
-  // Excel-Style Attendance & Payroll Sheet
   if (shifts.length) {
     const shiftRows = shifts.map((s, idx) => {
       const info = parseWorkerDetails(s.name);
@@ -757,6 +768,9 @@ document.addEventListener('DOMContentLoaded', () => {
         if ($('selfie-preview')) {
           $('selfie-preview').src = latestSelfieDataUrl;
           $('selfie-preview').style.display = 'block';
+        }
+        if (!getSavedCheckin() && $('shift-status').value === 'Present') {
+          setSubmitButtonState('✓ Selfie Ready — Submit In Date & Time', 'linear-gradient(135deg, #2563eb 0%, #059669 100%)', false);
         }
         showToast('Selfie captured!');
       } catch (err) {
@@ -970,6 +984,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
   $('shift-form').addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (isSubmittingShift) return;
+
     const statusVal = $('shift-status').value;
     const activeIn = getSavedCheckin();
 
@@ -989,6 +1005,8 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
       }
 
+      isSubmittingShift = true;
+      setSubmitButtonState('Checking GPS & Saving Absent... ⏳', 'linear-gradient(135deg, #d97706 0%, #f59e0b 100%)', true);
       try {
         const gps = await verifyEmployeeWorkLocation();
         await apiFetch('/api/shifts', {
@@ -1004,11 +1022,17 @@ document.addEventListener('DOMContentLoaded', () => {
             deviceId: getDeviceId()
           })
         });
+        setSubmitButtonState('✓ Absent Submitted!', 'linear-gradient(135deg, #059669 0%, #10b981 100%)', true);
         showToast('Absent Attendance Submitted.');
         syncRealTimeDateTime(true);
-        applyAttendanceWorkflowUI();
         await renderEmployee();
+        setTimeout(() => {
+          isSubmittingShift = false;
+          applyAttendanceWorkflowUI();
+        }, 1200);
       } catch (err) {
+        isSubmittingShift = false;
+        applyAttendanceWorkflowUI();
         showToast(err.message, true);
       }
       return;
@@ -1030,15 +1054,21 @@ document.addEventListener('DOMContentLoaded', () => {
         showToast(`You have already marked ${existing.status} for ${inDate}.`, true);
         return;
       }
+
+      isSubmittingShift = true;
+      setSubmitButtonState('Checking GPS Location... ⏳', 'linear-gradient(135deg, #d97706 0%, #f59e0b 100%)', true);
       try {
         await verifyEmployeeWorkLocation();
         saveCheckin({ in_date: inDate, in_time: inTime, selfie: latestSelfieDataUrl });
         userEditedFields.delete('out-date');
         userEditedFields.delete('out-time');
         syncRealTimeDateTime(false);
+        isSubmittingShift = false;
         applyAttendanceWorkflowUI();
         showToast('In Date, Time & Selfie saved! Out Date is now unlocked.');
       } catch (err) {
+        isSubmittingShift = false;
+        applyAttendanceWorkflowUI();
         showToast(err.message, true);
       }
       return;
@@ -1050,6 +1080,8 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
+    isSubmittingShift = true;
+    setSubmitButtonState('Saving Complete Attendance... ⏳', 'linear-gradient(135deg, #d97706 0%, #f59e0b 100%)', true);
     try {
       const gps = await verifyEmployeeWorkLocation();
       await apiFetch('/api/shifts', {
@@ -1067,11 +1099,17 @@ document.addEventListener('DOMContentLoaded', () => {
         })
       });
       clearCheckin();
+      setSubmitButtonState('✓ Attendance Completed!', 'linear-gradient(135deg, #059669 0%, #10b981 100%)', true);
       showToast('Attendance Submitted Successfully!');
       syncRealTimeDateTime(true);
-      applyAttendanceWorkflowUI();
       await renderEmployee();
+      setTimeout(() => {
+        isSubmittingShift = false;
+        applyAttendanceWorkflowUI();
+      }, 1500);
     } catch (err) {
+      isSubmittingShift = false;
+      applyAttendanceWorkflowUI();
       showToast(err.message, true);
     }
   });
