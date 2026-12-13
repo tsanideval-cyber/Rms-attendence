@@ -47,7 +47,7 @@ function speakErrorVoice(text) {
   } catch {}
 }
 
-// Bilingual Voice Alert (English + Hindi) for 24-Hour Missed Attendance
+// Bilingual Voice Alert (English + Hindi)
 function speakBilingualAutoAbsentAlert(empName, missedDate) {
   try {
     if (!('speechSynthesis' in window)) return;
@@ -85,6 +85,85 @@ function showToast(msg, isError = false) {
   if (isError) {
     speakErrorVoice(msg);
   }
+}
+
+// Zero-Dependency Instant PDF Builder (No external CDN required — Never fails!)
+function buildInstantPdfBlob(lines) {
+  const escPdf = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+  let contentStream = 'BT\n';
+  let y = 800;
+  lines.forEach((item, idx) => {
+    const size = item.size || 11;
+    const font = item.bold ? '/F2' : '/F1';
+    contentStream += `${font} ${size} Tf\n`;
+    contentStream += `1 0 0 1 40 ${y} Tm\n`;
+    contentStream += `(${escPdf(item.text)}) Tj\n`;
+    y -= item.gap || 18;
+    if (idx === 0) {
+      contentStream += `ET\n0.06 0.46 0.43 RG 2 w 40 ${y + 8} m 555 ${y + 8} l S\nBT\n`;
+      y -= 8;
+    }
+  });
+  contentStream += 'ET\n';
+
+  const objects = [];
+  objects.push('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
+  objects.push('2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n');
+  objects.push('3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>\nendobj\n');
+  objects.push(`4 0 obj\n<< /Length ${contentStream.length} >>\nstream\n${contentStream}endstream\nendobj\n`);
+  objects.push('5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n');
+  objects.push('6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n');
+
+  let pdf = '%PDF-1.4\n';
+  const offsets = [0];
+  objects.forEach((obj) => {
+    offsets.push(pdf.length);
+    pdf += obj;
+  });
+
+  const xrefStart = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n`;
+  pdf += '0000000000 65535 f \n';
+  for (let i = 1; i < offsets.length; i++) {
+    pdf += String(offsets[i]).padStart(10, '0') + ' 00000 n \n';
+  }
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF`;
+
+  return new Blob([pdf], { type: 'application/pdf' });
+}
+
+// Generate Alert Beep + Chime Audio (.wav) for WhatsApp Voice Alert Attachment
+function buildVoiceAlertWavBlob() {
+  const sampleRate = 16000;
+  const durationSec = 2.4;
+  const numSamples = Math.floor(sampleRate * durationSec);
+  const buffer = new ArrayBuffer(44 + numSamples * 2);
+  const view = new DataView(buffer);
+
+  const writeStr = (off, str) => {
+    for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i));
+  };
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + numSamples * 2, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, numSamples * 2, true);
+
+  for (let i = 0; i < numSamples; i++) {
+    const t = i / sampleRate;
+    const freq = (Math.floor(t * 4) % 2 === 0) ? 880 : 660;
+    const sample = Math.sin(2 * Math.PI * freq * t) * 0.45;
+    view.setInt16(44 + i * 2, sample * 32767, true);
+  }
+  return new Blob([buffer], { type: 'audio/wav' });
 }
 
 // Bank-to-IFSC Auto-Fill Map
@@ -534,7 +613,6 @@ async function renderEmployee() {
     currentEmpKey = profile.empId;
     applyAttendanceWorkflowUI();
 
-    // Trigger Bilingual Voice Alert (English + Hindi) if latest shift is Auto Absent (24h)
     const latestAutoAbsent = (shifts || []).find((s) => s.selfie === 'AUTO_ABSENT');
     if (latestAutoAbsent) {
       const alertKey = `rms_spoken_absent_${profile.empId}_${latestAutoAbsent.in_date}`;
@@ -599,21 +677,38 @@ window.viewSelfieModal = (dataUrl) => {
   }
 };
 
-// ---- Send Bilingual (English + Hindi) Voice & WhatsApp Alert for 24h Missed Attendance ----
-window.sendWhatsAppAutoAbsentAlert = (empId, rawName, missedDate) => {
+// ---- Send Bilingual Voice & Audio Alert on WhatsApp ----
+window.sendWhatsAppAutoAbsentAlert = async (empId, rawName, missedDate) => {
   const emp = latestAdminEmployees.find((e) => e.emp_id === empId);
   const info = parseWorkerDetails(rawName);
   const mobile = emp ? formatContact(emp.email) : '';
   const cleanPhone = String(mobile || '').replace(/\D/g, '');
   const phoneWithCode = cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone;
+  const dateLabel = missedDate || new Date().toISOString().slice(0, 10);
 
-  // Play bilingual voice alert immediately on Admin phone as well
-  speakBilingualAutoAbsentAlert(info.name, missedDate);
+  // Speak English + Hindi voice alert immediately
+  speakBilingualAutoAbsentAlert(info.name, dateLabel);
 
   const msg =
-    `*RMS Attendance - 24h Auto-Absent Alert*\n\n` +
-    `*English:* Attention ${info.name} (${empId}), you did not submit your attendance within 24 hours for *${missedDate}*. Your status has been marked *Automatic Absent*.\n\n` +
-    `*हिंदी:* ध्यान दें ${info.name} (${empId}), आपने *${missedDate}* की हाज़िरी 24 घंटे के अंदर नहीं लगाई है, इसलिए आपकी *ऑटोमैटिक एब्सेंट (Absent)* लग गई है।`;
+    `*RMS Attendance - Voice & Attendance Alert*\n\n` +
+    `*English:* Attention ${info.name} (${empId}), you did not submit your attendance within 24 hours (${dateLabel}). Your status is marked *Automatic Absent*.\n\n` +
+    `*Hindi:* Dhyan dein ${info.name} (${empId}), aapne ${dateLabel} ki hazri 24 ghante ke andar nahi lagayi hai, isliye aapki *Automatic Absent* lag gayi hai.`;
+
+  try {
+    const wavBlob = buildVoiceAlertWavBlob();
+    const audioFile = new File([wavBlob], `RMS_Voice_Alert_${empId}.wav`, { type: 'audio/wav' });
+    if (navigator.canShare && navigator.canShare({ files: [audioFile] })) {
+      await navigator.share({
+        files: [audioFile],
+        title: `Voice Alert - ${info.name}`,
+        text: msg
+      });
+      showToast('Voice Alert ready to share on WhatsApp!');
+      return;
+    }
+  } catch (err) {
+    if (err && err.name === 'AbortError') return;
+  }
 
   const url = phoneWithCode
     ? `https://wa.me/${phoneWithCode}?text=${encodeURIComponent(msg)}`
@@ -621,124 +716,67 @@ window.sendWhatsAppAutoAbsentAlert = (empId, rawName, missedDate) => {
   window.open(url, '_blank');
 };
 
-// ---- Generate & Share PDF Attendance/Salary Slip on WhatsApp ----
+// ---- Instant Built-in PDF Generator & WhatsApp Share (No external library needed) ----
 window.sendWhatsAppSlip = async (mobile, empId, name, presentDays, absentDays, hms, gross, advance, netPayable) => {
   try {
-    if (!window.jspdf || !window.jspdf.jsPDF) {
-      showToast('PDF generator loading, please try again in 2 seconds.', true);
-      return;
-    }
+    const empShifts = latestAdminShifts.filter((s) => s.emp_id === empId).slice(0, 16);
+    const pdfLines = [
+      { text: 'RMS ATTENDANCE & PAYROLL SLIP', size: 16, bold: true, gap: 22 },
+      { text: `Generated Date: ${new Date().toLocaleDateString('en-IN')}`, size: 10, gap: 18 },
+      { text: `Employee Name: ${name}    |    Employee ID: ${empId}`, size: 12, bold: true, gap: 16 },
+      { text: `Mobile Number: ${mobile}`, size: 11, gap: 16 },
+      { text: `Present Days: ${presentDays}    |    Absent Days: ${absentDays}    |    Working Time: ${hms}`, size: 11, gap: 22 },
+      { text: '-------------------------------------------------------------------------', size: 10, gap: 14 },
+      { text: `Gross Working Earnings :   Rs. ${Number(gross).toFixed(2)}`, size: 12, gap: 16 },
+      { text: `Advance Deducted       : - Rs. ${Number(advance).toFixed(2)}`, size: 12, gap: 16 },
+      { text: `NET PAYABLE SALARY     :   Rs. ${Number(netPayable).toFixed(2)}`, size: 14, bold: true, gap: 22 },
+      { text: '-------------------------------------------------------------------------', size: 10, gap: 16 },
+      { text: 'Recent Attendance Log:', size: 11, bold: true, gap: 16 }
+    ];
 
-    const { jsPDF } = window.jspdf;
-    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-
-    // Header Banner
-    doc.setFillColor(15, 118, 110);
-    doc.rect(0, 0, 210, 32, 'F');
-    doc.setTextColor(255, 255, 255);
-    doc.setFontSize(20);
-    doc.setFont('helvetica', 'bold');
-    doc.text('RMS ATTENDANCE & PAYROLL SLIP', 14, 15);
-    doc.setFontSize(10);
-    doc.setFont('helvetica', 'normal');
-    doc.text(`Generated Date: ${new Date().toLocaleDateString('en-IN')}`, 14, 24);
-
-    // Employee Summary Box
-    doc.setTextColor(17, 24, 39);
-    doc.setFillColor(248, 250, 252);
-    doc.roundedRect(14, 38, 182, 34, 3, 3, 'F');
-    doc.setFontSize(11);
-    doc.setFont('helvetica', 'bold');
-    doc.text(`Employee Name: ${name}`, 18, 47);
-    doc.text(`Employee ID: ${empId}`, 130, 47);
-    doc.setFont('helvetica', 'normal');
-    doc.text(`Mobile Number: ${mobile}`, 18, 55);
-    doc.text(`Present Days: ${presentDays}   |   Absent Days: ${absentDays}`, 18, 63);
-    doc.text(`Total Working Time: ${hms}`, 130, 63);
-
-    // Salary Calculation Table
-    doc.setFillColor(30, 58, 138);
-    doc.rect(14, 78, 182, 10, 'F');
-    doc.setTextColor(255, 255, 255);
-    doc.setFont('helvetica', 'bold');
-    doc.text('Payroll Summary', 18, 84.5);
-    doc.text('Amount (INR)', 155, 84.5);
-
-    doc.setTextColor(17, 24, 39);
-    doc.setFont('helvetica', 'normal');
-    doc.text('Gross Working Earnings', 18, 96);
-    doc.text(`Rs. ${Number(gross).toFixed(2)}`, 155, 96);
-    doc.line(14, 100, 196, 100);
-
-    doc.setTextColor(220, 38, 38);
-    doc.text('Advance Deducted', 18, 108);
-    doc.text(`- Rs. ${Number(advance).toFixed(2)}`, 155, 108);
-    doc.line(14, 112, 196, 112);
-
-    doc.setFillColor(236, 253, 245);
-    doc.rect(14, 115, 182, 12, 'F');
-    doc.setTextColor(21, 128, 61);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(12);
-    doc.text('NET PAYABLE SALARY', 18, 123);
-    doc.text(`Rs. ${Number(netPayable).toFixed(2)}`, 155, 123);
-
-    // Recent Shifts Log inside PDF
-    const empShifts = latestAdminShifts.filter((s) => s.emp_id === empId).slice(0, 18);
-    let y = 138;
     if (empShifts.length) {
-      doc.setTextColor(17, 24, 39);
-      doc.setFontSize(11);
-      doc.text('Attendance Log (Recent Entries):', 14, y);
-      y += 6;
-      doc.setFillColor(226, 232, 240);
-      doc.rect(14, y, 182, 8, 'F');
-      doc.setFontSize(9);
-      doc.text('Date', 16, y + 5.5);
-      doc.text('In Time', 46, y + 5.5);
-      doc.text('Out Time', 76, y + 5.5);
-      doc.text('Status', 108, y + 5.5);
-      doc.text('Duration', 136, y + 5.5);
-      doc.text('Earnings', 170, y + 5.5);
-      y += 12;
-
-      doc.setFont('helvetica', 'normal');
       empShifts.forEach((s) => {
-        if (y > 278) return;
-        doc.text(String(s.in_date || '-'), 16, y);
-        doc.text(s.status === 'Absent' ? '-' : String(s.in_time || '-'), 46, y);
-        doc.text(s.status === 'Absent' ? '-' : String(s.out_time || '-'), 76, y);
-        doc.text(String(s.status || '-'), 108, y);
-        doc.text(s.status === 'Absent' ? '0h 00m' : formatDurationHMS(s.hours), 136, y);
-        doc.text(`Rs.${Number(s.earnings || 0).toFixed(2)}`, 170, y);
-        y += 6.5;
+        const lineText = s.status === 'Absent'
+          ? `${s.in_date}  |  ABSENT  |  0h 00m 00s  |  Rs. 0.00`
+          : `${s.in_date}  |  ${s.in_time} - ${s.out_time}  |  ${formatDurationHMS(s.hours)}  |  Rs. ${Number(s.earnings).toFixed(2)}`;
+        pdfLines.push({ text: lineText, size: 9.5, gap: 14 });
       });
+    } else {
+      pdfLines.push({ text: 'No attendance entries recorded yet.', size: 10, gap: 14 });
     }
 
     const fileName = `RMS_Slip_${empId}_${name.replace(/\s+/g, '_')}.pdf`;
-    const pdfBlob = doc.output('blob');
+    const pdfBlob = buildInstantPdfBlob(pdfLines);
     const pdfFile = new File([pdfBlob], fileName, { type: 'application/pdf' });
 
     if (navigator.canShare && navigator.canShare({ files: [pdfFile] })) {
       await navigator.share({
         files: [pdfFile],
         title: `Salary Slip - ${name} (${empId})`,
-        text: `RMS Attendance PDF Slip for ${name} (${empId}) - Mobile: ${mobile}`
+        text: `RMS Attendance PDF Slip for ${name} (${empId})`
       });
       showToast('PDF Slip ready to send on WhatsApp!');
       return;
     }
 
-    doc.save(fileName);
+    // Fallback: Direct download PDF + Open WhatsApp chat
+    const blobUrl = URL.createObjectURL(pdfBlob);
+    const a = document.createElement('a');
+    a.href = blobUrl;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+
     const cleanPhone = String(mobile || '').replace(/\D/g, '');
     const phoneWithCode = cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone;
-    showToast('PDF Downloaded! Attaching in WhatsApp...');
+    showToast('PDF Downloaded! Opening WhatsApp...');
     setTimeout(() => {
-      window.open(`https://wa.me/${phoneWithCode}`, '_blank');
-    }, 600);
+      window.open(phoneWithCode ? `https://wa.me/${phoneWithCode}` : 'https://wa.me/', '_blank');
+    }, 500);
   } catch (err) {
     if (err && err.name === 'AbortError') return;
-    showToast('Could not generate PDF slip.', true);
+    showToast('PDF share cancelled or failed.', true);
   }
 };
 
@@ -834,6 +872,7 @@ async function renderAdmin() {
               <button class="btn-sm" onclick="adminEmpUnlockDevice(${e.id})">${e.device_id ? 'Unlock Phone' : 'No Lock'}</button>
               <button class="btn-sm" onclick="adminEmpPass(${e.id})">Reset Pass</button>
               <button class="btn-wa" onclick="sendWhatsAppSlip('${mobile}', '${e.emp_id}', '${info.name.replace(/'/g, '')}', ${pDays}, ${aDays}, '${formatDurationHMS(empHrs)}', ${gross.toFixed(2)}, ${adv.toFixed(2)}, ${net.toFixed(2)})">WhatsApp PDF</button>
+              <button class="btn-sm" style="background:#fef3c7;color:#92400e;border:1px solid #f59e0b;" onclick="sendWhatsAppAutoAbsentAlert('${e.emp_id}', '${e.name.replace(/'/g, '')}', '')">Voice Alert</button>
             </div>
           </td>
         </tr>`;
