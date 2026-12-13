@@ -47,6 +47,28 @@ function speakErrorVoice(text) {
   } catch {}
 }
 
+// Bilingual Voice Alert (English + Hindi) for 24-Hour Missed Attendance
+function speakBilingualAutoAbsentAlert(empName, missedDate) {
+  try {
+    if (!('speechSynthesis' in window)) return;
+    window.speechSynthesis.cancel();
+
+    const enText = `Attention ${empName}! You did not mark your attendance within 24 hours for ${missedDate}. You have been marked automatic absent.`;
+    const hiText = `ध्यान दें ${empName}! आपने ${missedDate} की हाज़िरी 24 घंटे के अंदर नहीं लगाई है, इसलिए आपकी ऑटोमैटिक एब्सेंट लग गई है।`;
+
+    const uEn = new SpeechSynthesisUtterance(enText);
+    uEn.lang = 'en-US';
+    uEn.rate = 0.96;
+
+    const uHi = new SpeechSynthesisUtterance(hiText);
+    uHi.lang = 'hi-IN';
+    uHi.rate = 0.95;
+
+    window.speechSynthesis.speak(uEn);
+    window.speechSynthesis.speak(uHi);
+  } catch {}
+}
+
 function showToast(msg, isError = false) {
   let toast = document.querySelector('.toast');
   if (!toast) {
@@ -65,7 +87,7 @@ function showToast(msg, isError = false) {
   }
 }
 
-// Bank-to-IFSC Auto-Fill Map (Full IFSC for centralized banks, 7-char prefix for branch banks)
+// Bank-to-IFSC Auto-Fill Map
 const BANK_IFSC_MAP = {
   'State Bank of India (SBI)': { code: 'SBIN000', full: false },
   'Punjab National Bank (PNB)': { code: 'PUNB0', full: false },
@@ -144,7 +166,6 @@ function autoFillIFSCFromBankAndAccount() {
 
   if (!entry || !entry.code) return;
 
-  // Jab account number type ho ya bank select ho, IFSC auto-fill karein
   if (accVal.length >= 1) {
     const current = ifscEl.value.trim().toUpperCase();
     if (!current || current.length < 11 || !current.startsWith(entry.code.slice(0, 4))) {
@@ -256,6 +277,8 @@ let activeWorkLocation = null;
 let latestSelfieDataUrl = '';
 let selfieCapturedStamp = null;
 let isSubmittingShift = false;
+let latestAdminShifts = [];
+let latestAdminEmployees = [];
 
 const getCheckinStorageKey = () => `rms_active_checkin_${currentEmpKey}`;
 
@@ -510,6 +533,17 @@ async function renderEmployee() {
   if (profile && profile.empId) {
     currentEmpKey = profile.empId;
     applyAttendanceWorkflowUI();
+
+    // Trigger Bilingual Voice Alert (English + Hindi) if latest shift is Auto Absent (24h)
+    const latestAutoAbsent = (shifts || []).find((s) => s.selfie === 'AUTO_ABSENT');
+    if (latestAutoAbsent) {
+      const alertKey = `rms_spoken_absent_${profile.empId}_${latestAutoAbsent.in_date}`;
+      if (!localStorage.getItem(alertKey)) {
+        const info = parseWorkerDetails(profile.name);
+        speakBilingualAutoAbsentAlert(info.name, latestAutoAbsent.in_date);
+        localStorage.setItem(alertKey, '1');
+      }
+    }
   }
 
   $('emp-present').textContent = summary.present;
@@ -532,7 +566,7 @@ async function renderEmployee() {
     ? shifts.map((s) => `
       <div style="border-bottom:1px solid #e5e7eb;padding:10px 0;">
         <div style="display:flex;justify-content:space-between;font-weight:600;">
-          <span>${s.status}</span>
+          <span>${s.status}${s.selfie === 'AUTO_ABSENT' ? ' (Auto 24h Missed)' : ''}</span>
           <span>₹${Number(s.earnings).toFixed(2)}</span>
         </div>
         <div style="font-size:12px;color:#4b5563;margin-top:4px;">
@@ -555,7 +589,7 @@ function getShiftFilterQueryString() {
 }
 
 window.viewSelfieModal = (dataUrl) => {
-  if (!dataUrl || dataUrl === 'ADMIN_MANUAL') {
+  if (!dataUrl || dataUrl === 'ADMIN_MANUAL' || dataUrl === 'AUTO_ABSENT') {
     showToast('No selfie photo attached for this entry.', true);
     return;
   }
@@ -565,19 +599,147 @@ window.viewSelfieModal = (dataUrl) => {
   }
 };
 
-window.sendWhatsAppSlip = (mobile, empId, name, presentDays, absentDays, hms, gross, advance, netPayable) => {
+// ---- Send Bilingual (English + Hindi) Voice & WhatsApp Alert for 24h Missed Attendance ----
+window.sendWhatsAppAutoAbsentAlert = (empId, rawName, missedDate) => {
+  const emp = latestAdminEmployees.find((e) => e.emp_id === empId);
+  const info = parseWorkerDetails(rawName);
+  const mobile = emp ? formatContact(emp.email) : '';
   const cleanPhone = String(mobile || '').replace(/\D/g, '');
   const phoneWithCode = cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone;
+
+  // Play bilingual voice alert immediately on Admin phone as well
+  speakBilingualAutoAbsentAlert(info.name, missedDate);
+
   const msg =
-    `*RMS Attendance - Salary Slip*\n` +
-    `Employee: ${name} (${empId})\n` +
-    `Present Days: ${presentDays} | Absent: ${absentDays}\n` +
-    `Working Time: ${hms}\n` +
-    `Gross Earnings: Rs.${Number(gross).toFixed(2)}\n` +
-    `Advance Deducted: Rs.${Number(advance).toFixed(2)}\n` +
-    `*Net Payable: Rs.${Number(netPayable).toFixed(2)}*`;
-  const url = `https://wa.me/${phoneWithCode}?text=${encodeURIComponent(msg)}`;
+    `*RMS Attendance - 24h Auto-Absent Alert*\n\n` +
+    `*English:* Attention ${info.name} (${empId}), you did not submit your attendance within 24 hours for *${missedDate}*. Your status has been marked *Automatic Absent*.\n\n` +
+    `*हिंदी:* ध्यान दें ${info.name} (${empId}), आपने *${missedDate}* की हाज़िरी 24 घंटे के अंदर नहीं लगाई है, इसलिए आपकी *ऑटोमैटिक एब्सेंट (Absent)* लग गई है।`;
+
+  const url = phoneWithCode
+    ? `https://wa.me/${phoneWithCode}?text=${encodeURIComponent(msg)}`
+    : `https://wa.me/?text=${encodeURIComponent(msg)}`;
   window.open(url, '_blank');
+};
+
+// ---- Generate & Share PDF Attendance/Salary Slip on WhatsApp ----
+window.sendWhatsAppSlip = async (mobile, empId, name, presentDays, absentDays, hms, gross, advance, netPayable) => {
+  try {
+    if (!window.jspdf || !window.jspdf.jsPDF) {
+      showToast('PDF generator loading, please try again in 2 seconds.', true);
+      return;
+    }
+
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+
+    // Header Banner
+    doc.setFillColor(15, 118, 110);
+    doc.rect(0, 0, 210, 32, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFontSize(20);
+    doc.setFont('helvetica', 'bold');
+    doc.text('RMS ATTENDANCE & PAYROLL SLIP', 14, 15);
+    doc.setFontSize(10);
+    doc.setFont('helvetica', 'normal');
+    doc.text(`Generated Date: ${new Date().toLocaleDateString('en-IN')}`, 14, 24);
+
+    // Employee Summary Box
+    doc.setTextColor(17, 24, 39);
+    doc.setFillColor(248, 250, 252);
+    doc.roundedRect(14, 38, 182, 34, 3, 3, 'F');
+    doc.setFontSize(11);
+    doc.setFont('helvetica', 'bold');
+    doc.text(`Employee Name: ${name}`, 18, 47);
+    doc.text(`Employee ID: ${empId}`, 130, 47);
+    doc.setFont('helvetica', 'normal');
+    doc.text(`Mobile Number: ${mobile}`, 18, 55);
+    doc.text(`Present Days: ${presentDays}   |   Absent Days: ${absentDays}`, 18, 63);
+    doc.text(`Total Working Time: ${hms}`, 130, 63);
+
+    // Salary Calculation Table
+    doc.setFillColor(30, 58, 138);
+    doc.rect(14, 78, 182, 10, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.text('Payroll Summary', 18, 84.5);
+    doc.text('Amount (INR)', 155, 84.5);
+
+    doc.setTextColor(17, 24, 39);
+    doc.setFont('helvetica', 'normal');
+    doc.text('Gross Working Earnings', 18, 96);
+    doc.text(`Rs. ${Number(gross).toFixed(2)}`, 155, 96);
+    doc.line(14, 100, 196, 100);
+
+    doc.setTextColor(220, 38, 38);
+    doc.text('Advance Deducted', 18, 108);
+    doc.text(`- Rs. ${Number(advance).toFixed(2)}`, 155, 108);
+    doc.line(14, 112, 196, 112);
+
+    doc.setFillColor(236, 253, 245);
+    doc.rect(14, 115, 182, 12, 'F');
+    doc.setTextColor(21, 128, 61);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(12);
+    doc.text('NET PAYABLE SALARY', 18, 123);
+    doc.text(`Rs. ${Number(netPayable).toFixed(2)}`, 155, 123);
+
+    // Recent Shifts Log inside PDF
+    const empShifts = latestAdminShifts.filter((s) => s.emp_id === empId).slice(0, 18);
+    let y = 138;
+    if (empShifts.length) {
+      doc.setTextColor(17, 24, 39);
+      doc.setFontSize(11);
+      doc.text('Attendance Log (Recent Entries):', 14, y);
+      y += 6;
+      doc.setFillColor(226, 232, 240);
+      doc.rect(14, y, 182, 8, 'F');
+      doc.setFontSize(9);
+      doc.text('Date', 16, y + 5.5);
+      doc.text('In Time', 46, y + 5.5);
+      doc.text('Out Time', 76, y + 5.5);
+      doc.text('Status', 108, y + 5.5);
+      doc.text('Duration', 136, y + 5.5);
+      doc.text('Earnings', 170, y + 5.5);
+      y += 12;
+
+      doc.setFont('helvetica', 'normal');
+      empShifts.forEach((s) => {
+        if (y > 278) return;
+        doc.text(String(s.in_date || '-'), 16, y);
+        doc.text(s.status === 'Absent' ? '-' : String(s.in_time || '-'), 46, y);
+        doc.text(s.status === 'Absent' ? '-' : String(s.out_time || '-'), 76, y);
+        doc.text(String(s.status || '-'), 108, y);
+        doc.text(s.status === 'Absent' ? '0h 00m' : formatDurationHMS(s.hours), 136, y);
+        doc.text(`Rs.${Number(s.earnings || 0).toFixed(2)}`, 170, y);
+        y += 6.5;
+      });
+    }
+
+    const fileName = `RMS_Slip_${empId}_${name.replace(/\s+/g, '_')}.pdf`;
+    const pdfBlob = doc.output('blob');
+    const pdfFile = new File([pdfBlob], fileName, { type: 'application/pdf' });
+
+    if (navigator.canShare && navigator.canShare({ files: [pdfFile] })) {
+      await navigator.share({
+        files: [pdfFile],
+        title: `Salary Slip - ${name} (${empId})`,
+        text: `RMS Attendance PDF Slip for ${name} (${empId}) - Mobile: ${mobile}`
+      });
+      showToast('PDF Slip ready to send on WhatsApp!');
+      return;
+    }
+
+    doc.save(fileName);
+    const cleanPhone = String(mobile || '').replace(/\D/g, '');
+    const phoneWithCode = cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone;
+    showToast('PDF Downloaded! Attaching in WhatsApp...');
+    setTimeout(() => {
+      window.open(`https://wa.me/${phoneWithCode}`, '_blank');
+    }, 600);
+  } catch (err) {
+    if (err && err.name === 'AbortError') return;
+    showToast('Could not generate PDF slip.', true);
+  }
 };
 
 async function renderAdmin() {
@@ -604,9 +766,10 @@ async function renderAdmin() {
 
   const employees = empRes.employees || [];
   const shifts = shiftRes.shifts || [];
+  latestAdminEmployees = employees;
+  latestAdminShifts = shifts;
   const totals = shiftRes.totals || { hours: 0, earnings: 0 };
 
-  // Populate Admin Manual Attendance Employee Dropdown
   if ($('adm-man-emp')) {
     const prevVal = $('adm-man-emp').value;
     $('adm-man-emp').innerHTML =
@@ -670,7 +833,7 @@ async function renderAdmin() {
               <button class="btn-sm" onclick="adminEmpAdvance(${e.id}, ${adv})">Advance</button>
               <button class="btn-sm" onclick="adminEmpUnlockDevice(${e.id})">${e.device_id ? 'Unlock Phone' : 'No Lock'}</button>
               <button class="btn-sm" onclick="adminEmpPass(${e.id})">Reset Pass</button>
-              <button class="btn-wa" onclick="sendWhatsAppSlip('${mobile}', '${e.emp_id}', '${info.name.replace(/'/g, '')}', ${pDays}, ${aDays}, '${formatDurationHMS(empHrs)}', ${gross.toFixed(2)}, ${adv.toFixed(2)}, ${net.toFixed(2)})">WhatsApp Slip</button>
+              <button class="btn-wa" onclick="sendWhatsAppSlip('${mobile}', '${e.emp_id}', '${info.name.replace(/'/g, '')}', ${pDays}, ${aDays}, '${formatDurationHMS(empHrs)}', ${gross.toFixed(2)}, ${adv.toFixed(2)}, ${net.toFixed(2)})">WhatsApp PDF</button>
             </div>
           </td>
         </tr>`;
@@ -715,9 +878,14 @@ async function renderAdmin() {
     const shiftRows = shifts.map((s, idx) => {
       const info = parseWorkerDetails(s.name);
       const stBadge = s.status === 'Present' ? 'badge-ok' : 'badge-bad';
-      const proofHtml = s.selfie === 'ADMIN_MANUAL'
-        ? '<span class="badge-warn">Added by Admin</span>'
-        : (s.selfie ? `<button class="btn-sm" onclick="viewSelfieModal('${s.selfie}')">View Selfie</button>` : '');
+      let proofHtml = '';
+      if (s.selfie === 'ADMIN_MANUAL') {
+        proofHtml = '<span class="badge-warn">Added by Admin</span>';
+      } else if (s.selfie === 'AUTO_ABSENT') {
+        proofHtml = `<span class="badge-bad">Auto Absent (24h)</span> <button class="btn-wa" onclick="sendWhatsAppAutoAbsentAlert('${s.emp_id}', '${s.name.replace(/'/g, '')}', '${s.in_date}')">Voice + WA Alert</button>`;
+      } else if (s.selfie) {
+        proofHtml = `<button class="btn-sm" onclick="viewSelfieModal('${s.selfie}')">View Selfie</button>`;
+      }
 
       return `
         <tr>
@@ -869,7 +1037,6 @@ window.deleteShift = async (id) => {
 document.addEventListener('DOMContentLoaded', () => {
   enforceAutoRealTimeLocks();
 
-  // Auto-fill IFSC on Bank selection or Account Number typing
   if ($('reg-bank')) {
     $('reg-bank').addEventListener('change', autoFillIFSCFromBankAndAccount);
   }
@@ -877,7 +1044,6 @@ document.addEventListener('DOMContentLoaded', () => {
     $('reg-acc').addEventListener('input', autoFillIFSCFromBankAndAccount);
   }
 
-  // Admin Manual Attendance Status toggle
   if ($('adm-man-status')) {
     $('adm-man-status').addEventListener('change', () => {
       if ($('adm-man-present-box')) {
