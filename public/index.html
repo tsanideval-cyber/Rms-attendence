@@ -8,12 +8,35 @@
   <meta name="theme-color" content="#0f766e" />
   <link rel="apple-touch-icon" href="/1796685978253.png" />
   <link rel="stylesheet" href="/style.css" />
+  <style>
+    @keyframes rmsRgbWheelGlow {
+      0% { background-position: 0% 50%; filter: drop-shadow(0 0 8px #ff1e56); }
+      33% { background-position: 50% 50%; filter: drop-shadow(0 0 10px #00f5d4); }
+      66% { background-position: 100% 50%; filter: drop-shadow(0 0 10px #ffe600); }
+      100% { background-position: 0% 50%; filter: drop-shadow(0 0 8px #ff1e56); }
+    }
+    .brand .rms-wheel-title {
+      font-weight: 900 !important;
+      font-size: 20px !important;
+      letter-spacing: 0.5px;
+      background: linear-gradient(90deg, #ff1e56, #ff9a00, #ffe600, #00f5d4, #00bbf9, #d946ef, #ff1e56) !important;
+      background-size: 300% 300% !important;
+      -webkit-background-clip: text !important;
+      background-clip: text !important;
+      -webkit-text-fill-color: transparent !important;
+      color: transparent !important;
+      animation: rmsRgbWheelGlow 3s linear infinite !important;
+      display: inline-block !important;
+      padding: 2px 6px;
+      border-radius: 8px;
+    }
+  </style>
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
       <img src="/1796685978253.png" class="brand-logo" alt="RMS Logo" />
-      <span>RMS Attendance</span>
+      <span class="rms-wheel-title">RMS Attendance</span>
     </div>
     <button id="logout-btn" class="btn-outline" style="display:none;">Logout</button>
   </header>
